@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Windows 11 桌面小贴士 — 可复用样式联调预览</title>
+  <link rel="stylesheet" href="../styles/theme-tokens.css" />
+  <link rel="stylesheet" href="../styles/components.css" />
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 24px;
+      background: radial-gradient(circle at 30% 35%, #5aa9ff 0%, #c7e0fb 45%, #dbeafe 100%);
+      font-family: var(--font-sans);
+    }
+    .preview-controls {
+      display: flex;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(12px);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+    }
+    .preview-controls button {
+      border: none;
+      background: #0f6cbd;
+      color: #fff;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="preview-controls">
+    <span>样式预览控制台：</span>
+    <button id="toggleTheme">切换深色 / 浅色模式</button>
+  </div>
+
+  <aside class="sticky-widget" aria-label="Windows 桌面小贴士">
+    <!-- 顶栏 -->
+    <header class="widget-header">
+      <nav class="tab-group" role="tablist">
+        <button class="tab-btn is-active" data-tab="todo" role="tab">待办</button>
+        <button class="tab-btn" data-tab="prompt" role="tab">提示词</button>
+        <button class="tab-btn" data-tab="bookmark" role="tab">网址</button>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" title="搜索">🔍</button>
+        <button class="icon-btn is-pinned" id="pinBtn" title="置顶窗口">📌</button>
+        <button class="icon-btn" title="透明度">👁</button>
+        <button class="icon-btn" title="设置">⚙</button>
+      </div>
+    </header>
+
+    <!-- ==================== 模块 1：待办事项 ==================== -->
+    <section data-panel="todo">
+      <div class="widget-toolbar">
+        <div class="input-row">
+          <div class="input-box">
+            <span>＋</span>
+            <input id="todoInput" type="text" placeholder="添加待办，回车保存..." />
+          </div>
+        </div>
+        <div class="filter-row">
+          <div class="filter-pills">
+            <button class="filter-pill is-active">全部</button>
+            <button class="filter-pill">#工作</button>
+            <button class="filter-pill">#跟进</button>
+            <button class="filter-pill">#今天</button>
+          </div>
+          <button class="sort-trigger">手动排序 ▾</button>
+        </div>
+      </div>
+
+      <div class="widget-body" id="todoList">
+        <article class="todo-card" data-color="red">
+          <input class="todo-checkbox" type="checkbox" />
+          <div class="todo-content">
+            <div class="todo-title">整理 Q4 需求评审文档</div>
+            <div class="todo-meta">
+              <span class="tag-chip">#工作</span>
+              <span class="tag-chip">#紧急</span>
+            </div>
+          </div>
+          <div class="todo-hover-tools">
+            <span class="drag-handle" title="拖动排序">⋮⋮</span>
+            <div class="color-dots">
+              <button class="color-dot" data-set-color="red" style="background:#e5484d" title="红"></button>
+              <button class="color-dot" data-set-color="amber" style="background:#f59e0b" title="橙"></button>
+              <button class="color-dot" data-set-color="blue" style="background:#2563eb" title="蓝"></button>
+              <button class="color-dot" data-set-color="green" style="background:#16a34a" title="绿"></button>
+              <button class="color-dot" data-set-color="" style="background:#cbd5e1" title="无色"></button>
+            </div>
+          </div>
+        </article>
+
+        <article class="todo-card" data-color="amber">
+          <input class="todo-checkbox" type="checkbox" />
+          <div class="todo-content">
+            <div class="todo-title">联系设计确认图标规范</div>
+            <div class="todo-meta"><span class="tag-chip">#跟进</span></div>
+          </div>
+          <div class="todo-hover-tools">
+            <span class="drag-handle">⋮⋮</span>
+            <div class="color-dots">
+              <button class="color-dot" data-set-color="red" style="background:#e5484d"></button>
+              <button class="color-dot" data-set-color="amber" style="background:#f59e0b"></button>
+              <button class="color-dot" data-set-color="blue" style="background:#2563eb"></button>
+              <button class="color-dot" data-set-color="" style="background:#cbd5e1"></button>
+            </div>
+          </div>
+        </article>
+
+        <article class="todo-card" data-color="blue">
+          <input class="todo-checkbox" type="checkbox" />
+          <div class="todo-content">
+            <div class="todo-title">准备周五产品复盘会</div>
+            <div class="todo-meta"><span class="tag-chip">#今天</span></div>
+          </div>
+        </article>
+
+        <article class="todo-card">
+          <input class="todo-checkbox" type="checkbox" />
+          <div class="todo-content">
+            <div class="todo-title">更新测试环境配置文件</div>
+          </div>
+        </article>
+
+        <div class="completed-header">
+          <span>▾ 已完成 (1)</span>
+          <button class="link-btn">清空</button>
+        </div>
+
+        <article class="todo-card is-done">
+          <input class="todo-checkbox" type="checkbox" checked />
+          <div class="todo-content">
+            <div class="todo-title">回复客户合同邮件</div>
+          </div>
+        </article>
+      </div>
+
+      <footer class="widget-footer">📅 距周五发版 剩余 2 天</footer>
+    </section>
+
+    <!-- ==================== 模块 2：常用提示词 ==================== -->
+    <section data-panel="prompt" hidden>
+      <div class="widget-toolbar">
+        <div class="input-row">
+          <div class="input-box">
+            <span>🔍</span>
+            <input type="text" placeholder="搜索提示词标题或内容..." />
+          </div>
+          <button class="btn-primary">＋ 新建</button>
+        </div>
+        <div class="filter-row">
+          <div class="filter-pills">
+            <button class="filter-pill is-active">全部</button>
+            <button class="filter-pill">写作</button>
+            <button class="filter-pill">代码</button>
+            <button class="filter-pill">翻译</button>
+          </div>
+          <button class="sort-trigger">手动排序 ▾</button>
+        </div>
+      </div>
+
+      <div class="widget-body">
+        <article class="copy-card">
+          <div class="copy-card-main" data-copy="请将以下零散工作记录整理为结构化周报，分为本周成果、推进中事项、风险与下周计划。">
+            <div class="copy-card-head">
+              <div class="copy-card-title-wrap">
+                <span class="copy-card-title">周报润色（突出核心产出）</span>
+                <span>📌</span>
+              </div>
+              <span class="copied-badge">✓ 已复制</span>
+            </div>
+            <p class="prompt-preview">请将以下零散工作记录整理为结构化周报，分为本周成果、推进中事项、风险与下周计划...</p>
+            <span class="tag-chip">写作</span>
+          </div>
+          <div class="copy-card-actions">
+            <button class="action-icon-btn drag-handle" title="拖拽排序">⋮⋮</button>
+            <button class="action-icon-btn" title="编辑">✎</button>
+            <button class="action-icon-btn is-danger" title="删除">🗑</button>
+          </div>
+        </article>
+
+        <article class="copy-card">
+          <div class="copy-card-main" data-copy="你是数据库调优专家，请结合表结构与 EXPLAIN 执行计划分析性能瓶颈并给出索引建议。">
+            <div class="copy-card-head">
+              <div class="copy-card-title-wrap">
+                <span class="copy-card-title">SQL 慢查询排查助手</span>
+              </div>
+              <span class="copied-badge">✓ 已复制</span>
+            </div>
+            <p class="prompt-preview">你是数据库调优专家，请结合表结构与 EXPLAIN 执行计划分析性能瓶颈并给出索引建议...</p>
+            <span class="tag-chip">代码</span>
+          </div>
+          <div class="copy-card-actions">
+            <button class="action-icon-btn drag-handle" title="拖拽排序">⋮⋮</button>
+            <button class="action-icon-btn" title="编辑">✎</button>
+            <button class="action-icon-btn is-danger" title="删除">🗑</button>
+          </div>
+        </article>
+      </div>
+
+      <footer class="widget-footer">单击卡片主区域即可一键复制 · Shift+单击填充变量</footer>
+    </section>
+
+    <!-- ==================== 模块 3：网址收藏夹 ==================== -->
+    <section data-panel="bookmark" hidden>
+      <div class="widget-toolbar">
+        <div class="input-row">
+          <div class="input-box">
+            <span>🔍</span>
+            <input type="text" placeholder="搜索网址名称、链接或标签..." />
+          </div>
+          <button class="btn-primary">＋ 新建</button>
+        </div>
+        <div class="filter-row">
+          <div class="filter-pills">
+            <button class="filter-pill is-active">全部</button>
+            <button class="filter-pill">常用</button>
+            <button class="filter-pill">研发</button>
+            <button class="filter-pill">文档</button>
+          </div>
+          <button class="sort-trigger">手动排序 ▾</button>
+        </div>
+      </div>
+
+      <div class="widget-body">
+        <article class="copy-card">
+          <div class="copy-card-main" data-copy="https://company.feishu.cn/project/board">
+            <div class="bookmark-row">
+              <span class="site-badge" style="background:#0f6cbd">飞</span>
+              <div class="bookmark-body">
+                <div class="copy-card-head">
+                  <div class="copy-card-title-wrap">
+                    <span class="copy-card-title">团队飞书项目看板</span>
+                    <span>📌</span>
+                  </div>
+                  <span class="copied-badge">✓ 已复制网址</span>
+                </div>
+                <div class="bookmark-url">https://company.feishu.cn/project/board</div>
+                <span class="tag-chip">常用</span>
+              </div>
+            </div>
+          </div>
+          <div class="copy-card-actions is-grid-2x2">
+            <button class="action-icon-btn drag-handle" title="拖拽排序">⋮⋮</button>
+            <button class="action-icon-btn" data-open="https://company.feishu.cn/project/board" title="在浏览器打开">↗</button>
+            <button class="action-icon-btn" title="编辑">✎</button>
+            <button class="action-icon-btn is-danger" title="删除">🗑</button>
+          </div>
+        </article>
+
+        <article class="copy-card">
+          <div class="copy-card-main" data-copy="https://api-test.internal.com/swagger">
+            <div class="bookmark-row">
+              <span class="site-badge" style="background:#0d9488">API</span>
+              <div class="bookmark-body">
+                <div class="copy-card-head">
+                  <div class="copy-card-title-wrap">
+                    <span class="copy-card-title">测试环境接口文档</span>
+                  </div>
+                  <span class="copied-badge">✓ 已复制网址</span>
+                </div>
+                <div class="bookmark-url">https://api-test.internal.com/swagger</div>
+                <span class="tag-chip">研发</span>
+              </div>
+            </div>
+          </div>
+          <div class="copy-card-actions is-grid-2x2">
+            <button class="action-icon-btn drag-handle" title="拖拽排序">⋮⋮</button>
+            <button class="action-icon-btn" data-open="https://api-test.internal.com/swagger" title="在浏览器打开">↗</button>
+            <button class="action-icon-btn" title="编辑">✎</button>
+            <button class="action-icon-btn is-danger" title="删除">🗑</button>
+          </div>
+        </article>
+
+        <article class="copy-card">
+          <div class="copy-card-main" data-copy="https://docs.qq.com/sheet/q4-plan">
+            <div class="bookmark-row">
+              <span class="site-badge" style="background:#16a34a">表</span>
+              <div class="bookmark-body">
+                <div class="copy-card-head">
+                  <div class="copy-card-title-wrap">
+                    <span class="copy-card-title">Q4 研发排期在线表格</span>
+                  </div>
+                  <span class="copied-badge">✓ 已复制网址</span>
+                </div>
+                <div class="bookmark-url">https://docs.qq.com/sheet/q4-plan</div>
+                <span class="tag-chip">文档</span>
+              </div>
+            </div>
+          </div>
+          <div class="copy-card-actions is-grid-2x2">
+            <button class="action-icon-btn drag-handle" title="拖拽排序">⋮⋮</button>
+            <button class="action-icon-btn" data-open="https://docs.qq.com/sheet/q4-plan" title="在浏览器打开">↗</button>
+            <button class="action-icon-btn" title="编辑">✎</button>
+            <button class="action-icon-btn is-danger" title="删除">🗑</button>
+          </div>
+        </article>
+      </div>
+
+      <footer class="widget-footer">单击卡片主区域复制网址 · 点击右侧 ↗ 在浏览器打开</footer>
+    </section>
+  </aside>
+
+  <script>
+    // 1. Tab 切换
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('is-active', b === btn));
+        document.querySelectorAll('[data-panel]').forEach(p => {
+          p.hidden = p.dataset.panel !== target;
+        });
+      });
+    });
+
+    // 2. 深浅主题切换
+    document.getElementById('toggleTheme').addEventListener('click', () => {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    });
+
+    // 3. Todo 勾选与快捷换色
+    document.querySelectorAll('.todo-checkbox').forEach(cb => {
+      cb.addEventListener('change', () => {
+        cb.closest('.todo-card').classList.toggle('is-done', cb.checked);
+      });
+    });
+    document.querySelectorAll('.color-dot').forEach(dot => {
+      dot.addEventListener('click', () => {
+        const card = dot.closest('.todo-card');
+        const c = dot.dataset.setColor;
+        if (c) card.dataset.color = c;
+        else card.removeAttribute('data-color');
+      });
+    });
+
+    // 4. 提示词 & 网址卡片主区域单击复制
+    document.querySelectorAll('.copy-card-main').forEach(area => {
+      area.addEventListener('click', async () => {
+        const text = area.dataset.copy || '';
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (_) { /* file:// 协议下回退忽略 */ }
+        const card = area.closest('.copy-card');
+        card.classList.add('is-copied');
+        clearTimeout(card._timer);
+        card._timer = setTimeout(() => card.classList.remove('is-copied'), 1400);
+      });
+    });
+
+    // 5. 网址右侧 ↗ 在浏览器打开
+    document.querySelectorAll('[data-open]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        window.open(btn.dataset.open, '_blank', 'noopener,noreferrer');
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,634 @@
+/* ==========================================================================
+   Windows 11 桌面小贴士 — Core UI Components
+   包含：悬浮窗口壳、顶栏导航、快捷输入与检索条、待办卡片、提示词卡片、网址收藏卡片
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.sticky-widget {
+  width: var(--widget-width);
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  background: var(--surface-window);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  border: 1px solid var(--surface-window-outer-border);
+  box-shadow: inset 0 1px 0 var(--surface-window-border), var(--shadow-window);
+  border-radius: var(--radius-window);
+  overflow: hidden;
+  user-select: none;
+}
+
+/* ---------- 1. 顶栏导航 ---------- */
+.widget-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 12px 14px 10px;
+  -webkit-app-region: drag; /* Electron/Tauri 顶部拖拽区 */
+}
+
+.tab-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  background: var(--surface-tab-track);
+  border-radius: var(--radius-pill);
+  -webkit-app-region: no-drag;
+}
+
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 13px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.tab-btn.is-active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-weight: 600;
+}
+
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.icon-btn:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+.icon-btn.is-pinned {
+  color: var(--accent-primary);
+  background: var(--accent-soft);
+}
+
+/* ---------- 2. 顶部输入/搜索与筛选行 ---------- */
+.widget-toolbar {
+  padding: 0 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+  border-bottom: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-input);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.input-box:focus-within {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.input-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.input-box input::placeholder {
+  color: var(--text-placeholder);
+}
+
+.btn-primary {
+  height: 36px;
+  padding: 0 13px;
+  border: none;
+  border-radius: var(--radius-input);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.btn-primary:hover {
+  background: var(--accent-primary-hover);
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-pill {
+  border: none;
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.filter-pill:hover {
+  background: var(--surface-pill-hover);
+  color: var(--text-primary);
+}
+
+.filter-pill.is-active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-weight: 500;
+}
+
+.sort-trigger {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.sort-trigger:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+/* ---------- 3. 内容列表容器 ---------- */
+.widget-body {
+  padding: 2px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.widget-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.widget-body::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* ---------- 4. 通用标签胶囊 ---------- */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* ---------- 5. Todo 卡片样式 ---------- */
+.todo-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px 10px 14px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.todo-card:hover {
+  background: var(--surface-card-hover);
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* 左侧 4px 高亮优先级色条 */
+.todo-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: transparent;
+}
+
+.todo-card[data-color="red"] {
+  background: var(--prio-red-bg);
+}
+.todo-card[data-color="red"]::before {
+  background: var(--prio-red-bar);
+}
+
+.todo-card[data-color="amber"] {
+  background: var(--prio-amber-bg);
+}
+.todo-card[data-color="amber"]::before {
+  background: var(--prio-amber-bar);
+}
+
+.todo-card[data-color="blue"] {
+  background: var(--prio-blue-bg);
+}
+.todo-card[data-color="blue"]::before {
+  background: var(--prio-blue-bar);
+}
+
+.todo-card[data-color="green"] {
+  background: var(--prio-green-bg);
+}
+.todo-card[data-color="green"]::before {
+  background: var(--prio-green-bar);
+}
+
+.todo-checkbox {
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  display: grid;
+  place-content: center;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.todo-checkbox:checked {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.todo-checkbox:checked::after {
+  content: "✓";
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.todo-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.todo-card.is-done {
+  opacity: 0.62;
+}
+
+.todo-card.is-done .todo-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+/* Hover 时右侧显现的拖拽手柄与快捷色点 */
+.todo-hover-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.todo-card:hover .todo-hover-tools,
+.todo-card:focus-within .todo-hover-tools {
+  opacity: 1;
+}
+
+.color-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.color-dot:hover {
+  transform: scale(1.25);
+}
+
+/* 已完成折叠头 */
+.completed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+/* ---------- 6. 复制类卡片公共结构（提示词 & 网址收藏夹共用） ---------- */
+.copy-card {
+  display: flex;
+  align-items: stretch;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.copy-card:hover {
+  background: var(--surface-card-hover);
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* 复制成功状态：翠绿边框 + 柔光底纹 */
+.copy-card.is-copied {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  box-shadow: var(--success-glow);
+}
+
+/* 左侧主点击区：占卡片 ~85%，单击直接复制 */
+.copy-card-main {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  cursor: pointer;
+  position: relative;
+}
+
+.copy-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.copy-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.copy-card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.copied-badge {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--success-badge-bg);
+  color: var(--success-badge-fg);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.copy-card.is-copied .copied-badge {
+  display: inline-flex;
+  animation: pop-in 0.18s ease-out;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 提示词 2 行截断预览 */
+.prompt-preview {
+  margin: 5px 0 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 网址收藏夹卡片专属：站点图标徽章 + 等宽 URL */
+.bookmark-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.site-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #ffffff;
+}
+
+.bookmark-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.bookmark-url {
+  margin: 3px 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右侧独立操作条：与主点击区物理隔离，避免误触复制 */
+.copy-card-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border-left: 1px solid var(--divider-action);
+  background: rgba(15, 23, 42, 0.015);
+  flex-shrink: 0;
+}
+
+/* 网址卡片右侧 2x2 操作网格（拖拽 / 打开 / 编辑 / 删除） */
+.copy-card-actions.is-grid-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, 26px);
+  grid-auto-rows: 26px;
+  align-content: center;
+  gap: 2px;
+  padding: 6px 6px;
+}
+
+.action-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.action-icon-btn:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+.action-icon-btn.is-danger:hover {
+  background: rgba(229, 72, 77, 0.14);
+  color: #e5484d;
+}
+
+.drag-handle {
+  cursor: grab;
+}
+
+/* ---------- 7. 底部状态提示条 ---------- */
+.widget-footer {
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
