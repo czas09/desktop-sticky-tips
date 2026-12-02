@@ -25,7 +25,7 @@ if (-not $replacing -or (Get-FileHash -LiteralPath $source.FullName).Hash -ne (G
     $temp = Join-Path $programDir ([IO.Path]::GetRandomFileName())
     try {
         [IO.File]::Copy($source.FullName, $temp)
-        if ($replacing) { [IO.File]::Replace($temp, $exe, $null) }
+        if ($replacing) { [IO.File]::Replace($temp, $exe, [NullString]::Value) }
         else { [IO.File]::Move($temp, $exe) }
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
