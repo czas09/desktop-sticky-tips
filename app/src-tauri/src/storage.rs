@@ -1,0 +1,141 @@
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tauri::{AppHandle, Manager, State};
+
+const DATA_FILE: &str = "sticky-tips.json";
+const LOCATION_FILE: &str = "data-location.json";
+
+#[derive(Default)]
+pub struct Store(Mutex<()>);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    data_dir: PathBuf,
+    data: Option<Value>,
+}
+
+fn app_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_local_data_dir().map_err(|e| e.to_string())
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let default = app_dir(app)?;
+    match fs::read(default.join(LOCATION_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("数据目录设置损坏：{e}")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(default),
+        Err(e) => Err(format!("读取数据目录设置失败：{e}")),
+    }
+}
+
+fn validate(data: &Value) -> Result<(), String> {
+    if data.get("version").and_then(Value::as_u64) == Some(1)
+        && ["todos", "prompts", "bookmarks"]
+            .iter()
+            .all(|name| data.get(name).is_some_and(Value::is_array))
+        && data.get("settings").is_some_and(Value::is_object)
+    {
+        Ok(())
+    } else {
+        Err("无法识别数据文件的结构或版本".into())
+    }
+}
+
+fn snapshot(directory: PathBuf) -> Result<Snapshot, String> {
+    let file = directory.join(DATA_FILE);
+    let data = match fs::read(&file) {
+        Ok(bytes) => {
+            let value = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("{} 无法读取：{e}", file.display()))?;
+            validate(&value)?;
+            Some(value)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{} 无法读取：{e}", file.display())),
+    };
+    Ok(Snapshot {
+        data,
+        data_dir: directory,
+    })
+}
+
+fn write_json(path: &Path, data: &impl Serialize) -> Result<(), String> {
+    let write = || -> Result<(), Box<dyn std::error::Error>> {
+        let directory = path.parent().ok_or("缺少父目录")?;
+        fs::create_dir_all(directory)?;
+        let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer_pretty(&mut temp, data)?;
+        temp.write_all(b"\n")?;
+        temp.as_file().sync_all()?;
+        temp.persist(path)?;
+        Ok(())
+    };
+    write().map_err(|e| format!("写入 {} 失败：{e}", path.display()))
+}
+
+#[tauri::command]
+pub fn load_data(app: AppHandle, store: State<Store>) -> Result<Snapshot, String> {
+    let _guard = store.0.lock().map_err(|e| e.to_string())?;
+    snapshot(data_dir(&app)?)
+}
+
+#[tauri::command]
+pub fn save_data(app: AppHandle, store: State<Store>, data: Value) -> Result<(), String> {
+    let _guard = store.0.lock().map_err(|e| e.to_string())?;
+    validate(&data)?;
+    let directory = data_dir(&app)?;
+    // A missing custom mount must not silently become an empty data directory.
+    if directory != app_dir(&app)? && !directory.is_dir() {
+        return Err("自定义数据目录不可用，请检查文件夹是否仍可访问".into());
+    }
+    write_json(&directory.join(DATA_FILE), &data)
+}
+
+#[tauri::command]
+pub fn change_data_directory(
+    app: AppHandle,
+    store: State<Store>,
+    directory: PathBuf,
+    data: Value,
+) -> Result<Snapshot, String> {
+    let _guard = store.0.lock().map_err(|e| e.to_string())?;
+    if !directory.is_absolute() || !directory.is_dir() {
+        return Err("请选择可访问的本地文件夹".into());
+    }
+    let mut target = snapshot(directory)?;
+    if target.data.is_none() {
+        validate(&data)?;
+        write_json(&target.data_dir.join(DATA_FILE), &data)?;
+        target.data = Some(data);
+    }
+    write_json(&app_dir(&app)?.join(LOCATION_FILE), &target.data_dir)?;
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn snapshots_survive_replacement_and_reject_corrupt_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(DATA_FILE);
+        assert!(snapshot(directory.path().into()).unwrap().data.is_none());
+        let old =
+            json!({"version": 1, "todos": [], "prompts": [], "bookmarks": [], "settings": {}});
+        write_json(&path, &old).unwrap();
+        let next = json!({"version": 1, "todos": [], "prompts": [], "bookmarks": [], "settings": {"theme": "dark"}});
+        write_json(&path, &next).unwrap();
+        assert_eq!(snapshot(directory.path().into()).unwrap().data, Some(next));
+        fs::write(&path, b"broken").unwrap();
+        assert!(snapshot(directory.path().into()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"broken");
+    }
+}

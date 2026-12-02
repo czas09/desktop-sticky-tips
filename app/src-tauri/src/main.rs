@@ -1,0 +1,42 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod desktop;
+mod metadata;
+mod storage;
+
+use tauri::AppHandle;
+use tauri_plugin_shell::ShellExt;
+
+#[tauri::command]
+#[allow(deprecated)]
+fn open_bookmark(app: AppHandle, url: String) -> Result<(), String> {
+    let url = metadata::web_url(&url)?;
+    app.shell()
+        .open(url.as_str(), None)
+        .map_err(|e| e.to_string())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            let _ = desktop::restore(app);
+        }))
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(storage::Store::default())
+        .setup(|app| desktop::setup(app.handle()))
+        .invoke_handler(tauri::generate_handler![
+            storage::load_data,
+            storage::save_data,
+            storage::change_data_directory,
+            metadata::page_metadata,
+            open_bookmark,
+            desktop::configure_window,
+            desktop::current_hotkey,
+            desktop::hide_window
+        ])
+        .run(tauri::generate_context!())
+        .expect("桌面小贴士启动失败");
+}

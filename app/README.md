@@ -1,0 +1,33 @@
+# Windows 桌面小贴士
+
+适用 Windows 10 / 11 x64。使用 Tauri 2、Vue 3、TypeScript 和系统 WebView2，直接引入上级目录中的 `styles/theme-tokens.css` 与 `styles/components.css`。开发基线见上级目录中的《开发方案文档》。
+
+## 试用
+
+- 程序启动后出现在当前主屏幕工作区右侧。拖动顶栏空白区移动窗口，拖宽到 720 个逻辑像素会并排显示待办和当前选中的提示词或网址。
+- 按 `Alt+Space` 显示或隐藏窗口。若该组合键被占用，程序会尝试备用组合键，实际组合键见底栏，可在设置里修改。也可以从 Windows 系统托盘显示窗口或退出程序。
+- 启用贴边自动隐藏时，将顶栏拖到屏幕边缘并释放鼠标，窗口会留下一条窄边。鼠标移入窄边呼出，移开后收起。
+- 待办支持回车录入与 `#标签`、双击编辑、快捷换色和完成后撤销。复制类卡片点击正文区即可复制，旁边的按钮用于管理条目。按住 `Shift` 点击含 `{{变量}}` 的提示词可填词后复制。
+- 新建网址时可从剪贴板预填完整的 HTTP(S) 链接。应用尝试从公开站点读取标题和图标。内网、无响应或图标格式不支持的站点使用彩色首字徽章，收藏和浏览器打开功能仍可使用。
+
+## 数据
+
+默认数据文件为 `%LOCALAPPDATA%\com.desktopstickytips.widget\sticky-tips.json`。首次使用会载入可编辑的示例。设置里的「选择」可以切换数据目录。目标目录为空时会写入当前数据，若已有 `sticky-tips.json` 则加载目标条目。原目录中的文件会保留。使用同步盘时，建议避免多个设备同时编辑同一份文件。
+
+## 构建和复测
+
+需要 Node.js、Rust x64 MSVC 工具链、Visual Studio C++ 构建工具、Windows SDK 和 WebView2 运行时。在 `app` 目录执行：
+
+```powershell
+npm ci
+npm run desktop -- dev
+npm run desktop -- build --no-bundle
+```
+
+可执行文件位于 `src-tauri/target/release/desktop-sticky-tips.exe`。需要生成 NSIS 安装包时可去掉 `--no-bundle`。
+
+运行 `npm run dev` 后，可以用安装了 Playwright 的 Python 环境执行 `python tests/ui_smoke.py`。脚本使用隔离的 Edge 测试配置，验证录入、撤销、复制、变量替换、热区隔离、双栏阈值、主题及重载。运行 Rust 检查前执行 `npm run build`，然后在 `src-tauri` 执行 `cargo test --release --locked --features custom-protocol`。
+
+## 验证记录
+
+2026-12-02，在 Windows 10 x64（19045）和系统 WebView2 上构建并启动正式版。确认主窗以 380 × 570 逻辑像素停靠右侧，首次启动写出本地 JSON，`Alt+Space` 隐藏和呼出有效，右侧贴边收起后可悬停展开、移开收起。Edge 联测及 3 项 Rust 单元测试通过。Windows 11 磨砂效果待该系统实机验证。

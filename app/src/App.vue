@@ -1,0 +1,356 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { AlertCircle, Check, Eye, Minus, Pin, Search, Settings, X } from 'lucide-vue-next'
+import TodoPanel from './TodoPanel.vue'
+import CopyPanel from './CopyPanel.vue'
+import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, hide, load, openBookmark, pageMetadata, save } from './native'
+import { defaultGroups, fillVariables, initialData, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type Panel, type PromptItem } from './model'
+
+type Item = PromptItem | BookmarkItem
+type Editor = { kind: 'prompt' | 'bookmark', id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
+const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }]
+const data = ref<AppData>(initialData())
+const active = ref<Panel>('todo')
+const wide = ref(innerWidth >= 720)
+const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
+const promptPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
+const bookmarkPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
+const ready = ref(false)
+const loadError = ref('')
+const saveError = ref('')
+const editor = ref<Editor | null>(null)
+const settings = ref<AppSettings | null>(null)
+const busySettings = ref(false)
+const opacityPopover = ref(false)
+const dialogError = ref('')
+const copied = ref(new Set<string>())
+const copyTimers = new Map<string, number>()
+const iconAttempts = new Map<string, string>()
+const fill = ref<{ item: PromptItem, keys: string[], values: Record<string, string> } | null>(null)
+const toast = ref<{ text: string, undo?: () => void } | null>(null)
+let toastTimer: number | undefined
+let hideTimer: number | undefined
+let saveTimer: number | undefined
+let writeQueue = Promise.resolve()
+const night = matchMedia('(prefers-color-scheme: dark)')
+const other = ref<'prompt' | 'bookmark'>('prompt')
+const rightPanel = computed(() => active.value === 'todo' ? other.value : active.value)
+const effectiveTheme = computed(() => settings.value?.theme ?? data.value.settings.theme)
+const effectiveOpacity = computed(() => settings.value?.opacity ?? data.value.settings.opacity)
+
+function resize() { wide.value = innerWidth >= 720 }
+function applyTheme() {
+  const theme = effectiveTheme.value
+  document.documentElement.dataset.theme = theme === 'system' ? (night.matches ? 'dark' : 'light') : theme
+}
+watch(effectiveTheme, applyTheme, { immediate: true })
+function dataCopy() { return JSON.parse(JSON.stringify(data.value)) as AppData }
+function enqueueSave() {
+  const snapshot = dataCopy()
+  writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = '' }, error => { saveError.value = String(error) })
+  return writeQueue
+}
+function scheduleSave() {
+  if (!ready.value) return
+  window.clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(enqueueSave, 100)
+}
+watch(data, scheduleSave, { deep: true })
+function flush() {
+  window.clearTimeout(saveTimer)
+  if (ready.value) void enqueueSave()
+}
+async function applyStoredSettings(next: AppSettings) {
+  try { next.globalHotkey = await configure(next) }
+  catch {
+    const registered = await currentHotkey()
+    if (registered) {
+      next.globalHotkey = await configure({ ...next, globalHotkey: registered })
+    } else {
+      showToast('全局热键不可用，可从托盘呼出窗口，并在设置中修改热键')
+    }
+  }
+}
+async function initialize() {
+  loadError.value = ''
+  try {
+    const snapshot = await load()
+    data.value = snapshot.data ?? initialData(snapshot.dataDir)
+    data.value.settings.dataDir = snapshot.dataDir
+    await applyStoredSettings(data.value.settings)
+    ready.value = true
+    await enqueueSave()
+  } catch (error) { loadError.value = String(error) }
+}
+onMounted(() => {
+  window.addEventListener('resize', resize)
+  window.addEventListener('visibilitychange', flushWhenHidden)
+  night.addEventListener('change', applyTheme)
+  void initialize()
+})
+function flushWhenHidden() { if (document.hidden) flush() }
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', resize)
+  window.removeEventListener('visibilitychange', flushWhenHidden)
+  night.removeEventListener('change', applyTheme)
+})
+function switchPanel(panel: Panel) {
+  active.value = panel
+  if (panel !== 'todo') other.value = panel
+  opacityPopover.value = false
+}
+function focusSearch() {
+  const panel = active.value === 'todo' ? todoPanel.value : active.value === 'prompt' ? promptPanel.value : bookmarkPanel.value
+  panel?.focusSearch()
+}
+function tabKeys(event: KeyboardEvent) {
+  const index = panels.findIndex(panel => panel.id === active.value)
+  const next = ({ ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2 })[event.key]
+  if (next == null) return
+  event.preventDefault()
+  switchPanel(panels[next].id)
+  void nextTick(() => document.getElementById(`tab-${panels[next].id}`)?.focus())
+}
+function showToast(text: string, undo?: () => void) {
+  window.clearTimeout(toastTimer)
+  toast.value = { text, undo }
+  toastTimer = window.setTimeout(() => { toast.value = null }, undo ? 3000 : 4800)
+}
+function undoToast() {
+  const callback = toast.value?.undo
+  toast.value = null
+  callback?.()
+}
+function clearCompleted() {
+  const completed = data.value.todos.filter(item => item.completed)
+  data.value.todos = data.value.todos.filter(item => !item.completed)
+  showToast(`已清空 ${completed.length} 项已完成待办`, () => data.value.todos.push(...completed))
+}
+function remove(item: Item) {
+  if ('url' in item) data.value.bookmarks = data.value.bookmarks.filter(entry => entry.id !== item.id)
+  else data.value.prompts = data.value.prompts.filter(entry => entry.id !== item.id)
+  showToast(`已删除「${item.title}」`, () => { if ('url' in item) data.value.bookmarks.push(item); else data.value.prompts.push(item) })
+}
+async function copy(item: Item, shift: boolean) {
+  if ('url' in item) { await performCopy(item, item.url); return }
+  const keys = shift ? variables(item.content) : []
+  if (!keys.length) { await performCopy(item, item.content); return }
+  dialogError.value = ''
+  fill.value = { item, keys, values: Object.create(null) }
+}
+async function performCopy(item: Item, text: string) {
+  try { await clipboardWrite(text) }
+  catch { showToast('剪贴板暂不可用，请再试一次'); return false }
+  if ('useCount' in item) item.useCount++
+  copied.value.add(item.id)
+  window.clearTimeout(copyTimers.get(item.id))
+  copyTimers.set(item.id, window.setTimeout(() => { copied.value.delete(item.id); copyTimers.delete(item.id) }, 1400))
+  if (data.value.settings.autoHideAfterCopy) {
+    window.clearTimeout(hideTimer)
+    hideTimer = window.setTimeout(() => { if (!editor.value && !settings.value && !fill.value) hideWindow() }, 180)
+  }
+  return true
+}
+async function submitFill() {
+  const form = fill.value
+  if (form && await performCopy(form.item, fillVariables(form.item.content, form.values))) fill.value = null
+  else dialogError.value = '复制失败，请重试'
+}
+async function openUrl(item: BookmarkItem) {
+  if (!webUrl(item.url)) { showToast('网址无效，请编辑后重试'); return }
+  try { await openBookmark(item.url) } catch (error) { showToast(`无法打开网址：${String(error)}`) }
+}
+function makeEditor(kind: Editor['kind'], item?: Item) {
+  const bookmark = item && 'url' in item ? item : undefined
+  editor.value = { kind, id: item?.id, title: item?.title ?? '', content: item && 'content' in item ? item.content : '',
+    category: item?.category ?? '', url: bookmark?.url ?? '', notes: bookmark?.notes ?? '', iconColor: bookmark?.iconColor ?? '#0f6cbd',
+    pinned: item?.pinned ?? false, faviconUrl: bookmark?.faviconUrl, lookup: false }
+  dialogError.value = ''
+  return editor.value
+}
+async function create(kind: Editor['kind']) {
+  const form = makeEditor(kind)
+  if (kind !== 'bookmark') return
+  try {
+    const text = (await clipboardRead()).trim()
+    if (editor.value !== form || form.url || !webUrl(text)) return
+    form.url = text
+    form.lookup = true
+    const result = await pageMetadata(text, true)
+    if (editor.value === form && form.url === text) {
+      if (!form.title.trim() && result.title) form.title = result.title
+      form.faviconUrl = result.faviconUrl ?? undefined
+    }
+  } catch { /* 剪贴板为空、无权限或站点不响应时保留手动录入。 */ }
+  finally { form.lookup = false }
+}
+const categoryOptions = computed(() => editor.value?.kind === 'prompt' ? unique([...defaultGroups, ...data.value.prompts.map(item => item.category)]) : unique(data.value.bookmarks.map(item => item.category)))
+function submitEditor() {
+  const form = editor.value
+  if (!form) return
+  const title = form.title.trim()
+  if (!title) { dialogError.value = '请填写名称'; return }
+  const fields = { title, category: form.category.trim(), pinned: form.pinned, updatedAt: Date.now() }
+  if (form.kind === 'prompt') {
+    if (!form.content.trim()) { dialogError.value = '请填写提示词正文'; return }
+    const existing = data.value.prompts.find(item => item.id === form.id)
+    const entry = { ...fields, content: form.content }
+    if (existing) Object.assign(existing, entry)
+    else data.value.prompts.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(data.value.prompts), useCount: 0 })
+  } else {
+    const url = form.url.trim()
+    if (!webUrl(url)) { dialogError.value = '请输入完整的 http:// 或 https:// 网址'; return }
+    const existing = data.value.bookmarks.find(item => item.id === form.id)
+    const entry = { ...fields, url, notes: form.notes.trim(), iconColor: form.iconColor,
+      iconText: existing?.title === title ? existing.iconText : Array.from(title).slice(0, 2).join('').toUpperCase(), faviconUrl: form.faviconUrl }
+    if (existing) Object.assign(existing, entry)
+    else data.value.bookmarks.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(data.value.bookmarks) })
+  }
+  editor.value = null
+}
+watch([ready, active, wide], () => {
+  if (ready.value && (active.value === 'bookmark' || (wide.value && rightPanel.value === 'bookmark'))) {
+    for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
+  }
+})
+watch(() => data.value.bookmarks.map(item => `${item.id}:${item.url}`).join('\n'), () => {
+  if (ready.value && (active.value === 'bookmark' || (wide.value && rightPanel.value === 'bookmark'))) {
+    for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
+  }
+})
+async function fetchIcon(item: BookmarkItem) {
+  const url = item.url
+  if (!webUrl(url) || iconAttempts.get(item.id) === url) return
+  iconAttempts.set(item.id, url)
+  try {
+    const { faviconUrl } = await pageMetadata(url, false)
+    const current = data.value.bookmarks.find(bookmark => bookmark.id === item.id && bookmark.url === url)
+    if (current && faviconUrl) current.faviconUrl = faviconUrl
+  } catch { /* 彩色首字徽章继续使用。 */ }
+}
+async function pinWindow() {
+  const next = { ...data.value.settings, alwaysOnTop: !data.value.settings.alwaysOnTop }
+  try { next.globalHotkey = await configure(next); data.value.settings = next }
+  catch (error) { showToast(String(error)) }
+}
+function openSettings() { settings.value = { ...data.value.settings }; dialogError.value = ''; opacityPopover.value = false }
+function closeSettings() { if (!busySettings.value) settings.value = null }
+async function selectDirectory() {
+  try {
+    const selected = await chooseDirectory()
+    if (settings.value && typeof selected === 'string') settings.value.dataDir = selected
+  } catch (error) { dialogError.value = String(error) }
+}
+async function submitSettings() {
+  if (!settings.value || busySettings.value) return
+  dialogError.value = ''
+  busySettings.value = true
+  const previous = { ...data.value.settings }
+  try {
+    const next = { ...settings.value, globalHotkey: settings.value.globalHotkey.trim() }
+    if (!next.globalHotkey) throw new Error('请输入全局热键')
+    next.globalHotkey = await configure(next)
+    if (next.dataDir !== previous.dataDir) {
+      window.clearTimeout(saveTimer)
+      await writeQueue
+      const snapshot = await changeDirectory(next.dataDir, { ...dataCopy(), settings: next })
+      if (snapshot.data) data.value = snapshot.data
+      next.dataDir = snapshot.dataDir
+    }
+    data.value.settings = next
+    settings.value = null
+    await enqueueSave()
+  } catch (error) {
+    try { await configure(previous) } catch { /* 原状态由原生层维护。 */ }
+    dialogError.value = error instanceof Error ? error.message : String(error)
+  } finally { busySettings.value = false }
+}
+function startWindowDrag(event: MouseEvent) {
+  if (event.button === 0 && !(event.target as Element).closest('button, .tab-group, .header-actions')) void dragWindow().catch(() => {})
+}
+function hideWindow() { flush(); void hide().catch(error => showToast(String(error))) }
+</script>
+
+<template>
+  <main class="sticky-widget" :class="{ 'is-wide': wide }" :style="{ '--surface-alpha': effectiveOpacity }" aria-label="Windows 桌面小贴士">
+    <header class="widget-header" @mousedown="startWindowDrag">
+      <nav class="tab-group" role="tablist" aria-label="小贴士功能" @keydown="tabKeys">
+        <button v-for="panel in panels" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
+      </nav>
+      <span class="drag-space" title="拖动窗口"></span>
+      <div class="header-actions">
+        <button class="icon-btn" title="搜索" aria-label="搜索" @click="focusSearch"><Search :size="15"/></button>
+        <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
+        <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
+        <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
+        <button class="icon-btn hide-btn" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hideWindow"><Minus :size="16"/></button>
+      </div>
+    </header>
+
+    <div v-if="opacityPopover" class="opacity-popover" @keydown.esc="opacityPopover = false">
+      <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
+      <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
+    </div>
+    <div v-if="ready" class="workspace" :class="{ split: wide }">
+      <TodoPanel v-show="wide || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
+      <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove" @copy="copy" />
+      <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove" @copy="copy" @open="openUrl" />
+    </div>
+    <div v-else class="workspace load-state">
+      <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
+      <p v-else role="status">正在读取本地数据…</p>
+    </div>
+
+    <footer class="widget-footer">
+      <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
+      <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span></template>
+    </footer>
+
+    <Transition name="toast"><div v-if="toast" class="undo-toast" role="status"><Check v-if="toast.undo" :size="14"/><span>{{ toast.text }}</span><button v-if="toast.undo" class="link-btn" @click="undoToast">撤销</button><button class="icon-btn" aria-label="关闭消息" @click="toast = null"><X :size="14"/></button></div></Transition>
+
+    <div v-if="editor" class="overlay" @click.self="editor = null" @keydown.esc.stop="editor = null">
+      <form class="drawer" role="dialog" aria-modal="true" :aria-label="editor.kind === 'prompt' ? '提示词编辑' : '网址编辑'" @submit.prevent="submitEditor">
+        <header class="drawer-header"><h2>{{ editor.id ? '编辑' : '新建' }}{{ editor.kind === 'prompt' ? '提示词' : '网址' }}</h2><button type="button" class="icon-btn" aria-label="关闭编辑" @click="editor = null"><X :size="17"/></button></header>
+        <div class="drawer-body">
+          <label class="field">{{ editor.kind === 'prompt' ? '标题' : '名称' }}<input v-model="editor.title" v-focus maxlength="120" required :placeholder="editor.lookup ? '正在尝试读取网页标题…' : '输入名称'"></label>
+          <label v-if="editor.kind === 'prompt'" class="field">正文<textarea v-model="editor.content" rows="5" maxlength="30000" required placeholder="使用 {{变量}} 为可快速替换的文本留空"></textarea></label>
+          <label v-else class="field">网址<input v-model="editor.url" type="url" required placeholder="https://example.com" @input="editor.faviconUrl = undefined"></label>
+          <label class="field">分组<input v-model="editor.category" list="category-list" maxlength="30" placeholder="输入或选择分组"><datalist id="category-list"><option v-for="group in categoryOptions" :key="group" :value="group" /></datalist></label>
+          <template v-if="editor.kind === 'bookmark'">
+            <label class="field">备注<textarea v-model="editor.notes" rows="2" maxlength="1000" placeholder="可选"></textarea></label>
+            <label class="setting-line">图标备用颜色<input v-model="editor.iconColor" type="color"></label>
+          </template>
+          <label class="setting-line">置顶此条目<input v-model="editor.pinned" class="todo-checkbox" type="checkbox"></label>
+        </div>
+        <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
+        <div class="drawer-actions"><button type="button" class="secondary-btn" @click="editor = null">取消</button><button class="btn-primary">保存</button></div>
+      </form>
+    </div>
+
+    <div v-if="fill" class="overlay" @click.self="fill = null" @keydown.esc.stop="fill = null">
+      <form class="drawer" role="dialog" aria-modal="true" aria-label="填写提示词变量" @submit.prevent="submitFill">
+        <header class="drawer-header"><h2>填写变量</h2><button class="icon-btn" type="button" aria-label="关闭填写" @click="fill = null"><X :size="17"/></button></header>
+        <div class="drawer-body"><label v-for="(key, index) in fill.keys" :key="key" class="field">{{ key }}<textarea v-if="index === 0" v-model="fill.values[key]" v-focus rows="2"></textarea><textarea v-else v-model="fill.values[key]" rows="2"></textarea></label></div>
+        <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
+        <div class="drawer-actions"><button type="button" class="secondary-btn" @click="fill = null">取消</button><button class="btn-primary">复制</button></div>
+      </form>
+    </div>
+
+    <div v-if="settings" class="overlay" @click.self="closeSettings" @keydown.esc.stop="closeSettings">
+      <form class="drawer" role="dialog" aria-modal="true" aria-label="窗口设置" @submit.prevent="submitSettings">
+        <header class="drawer-header"><h2>设置</h2><button class="icon-btn" type="button" title="关闭设置" aria-label="关闭设置" @click="closeSettings"><X :size="17"/></button></header>
+        <div class="drawer-body">
+          <label class="setting-line">外观<select v-model="settings.theme" v-focus><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+          <label class="setting-line">窗口透明度 <input v-model.number="settings.opacity" type="range" min="0.6" max="1" step="0.01"><span>{{ Math.round(settings.opacity * 100) }}%</span></label>
+          <label class="setting-line">窗口置顶<input v-model="settings.alwaysOnTop" type="checkbox" class="todo-checkbox"></label>
+          <label class="setting-line">贴边自动隐藏<input v-model="settings.dockEdgeHide" type="checkbox" class="todo-checkbox"></label>
+          <label class="setting-line">复制后自动隐藏窗口<input v-model="settings.autoHideAfterCopy" type="checkbox" class="todo-checkbox"></label>
+          <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space</small></label>
+          <div class="field">本地数据目录<div class="directory-row"><code :title="settings.dataDir">{{ settings.dataDir || '预览模式' }}</code><button type="button" class="secondary-btn" @click="selectDirectory">选择</button></div><small>目标已有数据时会加载该文件夹中的数据。</small></div>
+        </div>
+        <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
+        <div class="drawer-actions"><button class="secondary-btn" type="button" :disabled="busySettings" @click="closeSettings">取消</button><button class="btn-primary" :disabled="busySettings">{{ busySettings ? '正在保存…' : '保存设置' }}</button></div>
+      </form>
+    </div>
+  </main>
+</template>
