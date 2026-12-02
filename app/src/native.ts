@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -22,6 +23,9 @@ export const configure = (settings: AppSettings): Promise<string> => desktop ? i
 }) : Promise.resolve(settings.globalHotkey)
 export const currentHotkey = (): Promise<string | null> => desktop ? invoke('current_hotkey') : Promise.resolve('Alt+Space')
 export const setCompactWindow = (compact: boolean) => desktop ? invoke<void>('set_compact_window', { compact }) : Promise.resolve()
+export const onQuit = (handler: () => void) => desktop ? listen('save-before-quit', handler) : Promise.resolve(() => {})
+export const exitApp = () => invoke('exit_app')
+export const showWindow = () => invoke('show_window')
 export const hide = () => desktop ? invoke('hide_window') : Promise.resolve()
 export const dragWindow = () => desktop ? getCurrentWindow().startDragging() : Promise.resolve()
 export const clipboardRead = () => desktop ? readText() : navigator.clipboard.readText()

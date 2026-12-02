@@ -16,6 +16,16 @@ fn open_bookmark(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+fn show_window(app: AppHandle) -> Result<(), String> {
+    desktop::restore(&app)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -32,6 +42,8 @@ fn main() {
             storage::save_data,
             storage::change_data_directory,
             metadata::page_metadata,
+            exit_app,
+            show_window,
             open_bookmark,
             desktop::configure_window,
             desktop::current_hotkey,

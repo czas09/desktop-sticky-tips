@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, hide, load, openBookmark, pageMetadata, save, setCompactWindow } from './native'
+import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow } from './native'
 import { defaultGroups, fillVariables, initialData, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type Panel, type PromptItem } from './model'
 
 type Item = PromptItem | BookmarkItem
@@ -31,7 +31,8 @@ const fill = ref<{ item: PromptItem, keys: string[], values: Record<string, stri
 const toast = ref<{ text: string, undo?: () => void } | null>(null)
 let toastTimer: number | undefined
 let hideTimer: number | undefined
-let saveTimer: number | undefined
+let quitListener: (() => void) | undefined
+let quitting = false
 let writeQueue = Promise.resolve()
 const night = matchMedia('(prefers-color-scheme: dark)')
 const other = ref<'prompt' | 'bookmark'>('prompt')
@@ -54,15 +55,30 @@ function enqueueSave() {
   writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = '' }, error => { saveError.value = String(error) })
   return writeQueue
 }
-function scheduleSave() {
-  if (!ready.value) return
-  window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(enqueueSave, 100)
+watch(data, () => {
+  if (ready.value && !busySettings.value) void enqueueSave()
+}, { deep: true })
+async function flush() {
+  await writeQueue
+  if (ready.value && saveError.value) await enqueueSave()
 }
-watch(data, scheduleSave, { deep: true })
-function flush() {
-  window.clearTimeout(saveTimer)
-  if (ready.value) void enqueueSave()
+async function quit() {
+  if (quitting) return
+  if (busySettings.value) {
+    await showWindow()
+    showToast('设置正在保存，请稍后退出')
+    return
+  }
+  quitting = true
+  try {
+    await flush()
+    if (saveError.value) {
+      await showWindow()
+      showToast('数据尚未保存，请检查数据目录后重试')
+      return
+    }
+    await exitApp()
+  } finally { quitting = false }
 }
 async function applyStoredSettings(next: AppSettings) {
   try { next.globalHotkey = await configure(next) }
@@ -83,17 +99,19 @@ async function initialize() {
     data.value.settings.dataDir = snapshot.dataDir
     await applyStoredSettings(data.value.settings)
     ready.value = true
-    await enqueueSave()
+    if (!snapshot.data) await enqueueSave()
   } catch (error) { loadError.value = String(error) }
 }
 onMounted(() => {
   window.addEventListener('resize', resize)
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
+  void onQuit(() => { void quit() }).then(unlisten => { quitListener = unlisten })
   void initialize()
 })
-function flushWhenHidden() { if (document.hidden) flush() }
+function flushWhenHidden() { if (document.hidden) void flush() }
 onBeforeUnmount(() => {
+  quitListener?.()
   window.removeEventListener('resize', resize)
   window.removeEventListener('visibilitychange', flushWhenHidden)
   night.removeEventListener('change', applyTheme)
@@ -255,8 +273,8 @@ async function submitSettings() {
     if (!next.globalHotkey) throw new Error('请输入全局热键')
     next.globalHotkey = await configure(next)
     if (next.dataDir !== previous.dataDir) {
-      window.clearTimeout(saveTimer)
-      await writeQueue
+      await flush()
+      if (saveError.value) throw new Error(saveError.value)
       const snapshot = await changeDirectory(next.dataDir, { ...dataCopy(), settings: next })
       if (snapshot.data) data.value = snapshot.data
       next.dataDir = snapshot.dataDir
@@ -272,11 +290,11 @@ async function submitSettings() {
 function startWindowDrag(event: MouseEvent) {
   if (event.button === 0 && !(event.target as Element).closest('button, .tab-group, .header-actions')) void dragWindow().catch(() => {})
 }
-function hideWindow() { flush(); void hide().catch(error => showToast(String(error))) }
+function hideWindow() { void flush(); void hide().catch(error => showToast(String(error))) }
 async function toggleCompact() {
   const next = !compact.value
   opacityPopover.value = false
-  if (next) flush()
+  if (next) void flush()
   try { await setCompactWindow(next) }
   catch (error) { showToast(String(error)) }
 }

@@ -3,7 +3,7 @@ use std::{error::Error, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition, Theme, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, Theme, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -197,7 +197,11 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show_tips" => window_action(app, show),
             "hide_tips" => window_action(app, hide),
-            "quit_tips" => app.exit(0),
+            "quit_tips" => {
+                if let Ok(window) = main_window(app) {
+                    let _ = window.emit_to("main", "save-before-quit", ());
+                }
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

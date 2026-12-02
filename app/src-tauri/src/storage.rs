@@ -79,10 +79,21 @@ fn write_json(path: &Path, data: &impl Serialize) -> Result<(), String> {
     write().map_err(|e| format!("写入 {} 失败：{e}", path.display()))
 }
 
+fn load_active_snapshot(directory: PathBuf, default: &Path) -> Result<Snapshot, String> {
+    let result = snapshot(directory)?;
+    if result.data.is_none() && result.data_dir != default {
+        return Err(format!(
+            "自定义目录中的数据文件暂不可用：{}。请确认目录已挂载或同步完成后重试。",
+            result.data_dir.join(DATA_FILE).display()
+        ));
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn load_data(app: AppHandle, store: State<Store>) -> Result<Snapshot, String> {
     let _guard = store.0.lock().map_err(|e| e.to_string())?;
-    snapshot(data_dir(&app)?)
+    load_active_snapshot(data_dir(&app)?, &app_dir(&app)?)
 }
 
 #[tauri::command]
@@ -90,11 +101,11 @@ pub fn save_data(app: AppHandle, store: State<Store>, data: Value) -> Result<(),
     let _guard = store.0.lock().map_err(|e| e.to_string())?;
     validate(&data)?;
     let directory = data_dir(&app)?;
-    // A missing custom mount must not silently become an empty data directory.
-    if directory != app_dir(&app)? && !directory.is_dir() {
-        return Err("自定义数据目录不可用，请检查文件夹是否仍可访问".into());
+    let file = directory.join(DATA_FILE);
+    if directory != app_dir(&app)? && !file.is_file() {
+        return Err("自定义目录中的数据文件暂不可用，请确认目录已挂载或同步完成后重试".into());
     }
-    write_json(&directory.join(DATA_FILE), &data)
+    write_json(&file, &data)
 }
 
 #[tauri::command]
@@ -122,6 +133,26 @@ pub fn change_data_directory(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn missing_custom_data_is_not_treated_as_first_run() {
+        let default = tempfile::tempdir().unwrap();
+        let custom = default.path().join("delayed-sync");
+        assert!(load_active_snapshot(custom.clone(), default.path()).is_err());
+        assert!(!custom.exists());
+        fs::create_dir(&custom).unwrap();
+        assert!(load_active_snapshot(custom.clone(), default.path()).is_err());
+        let data = json!({"version": 1, "todos": [{"id": "existing"}], "prompts": [], "bookmarks": [], "settings": {}});
+        write_json(&custom.join(DATA_FILE), &data).unwrap();
+        assert_eq!(
+            load_active_snapshot(custom, default.path()).unwrap().data,
+            Some(data)
+        );
+        assert!(load_active_snapshot(default.path().into(), default.path())
+            .unwrap()
+            .data
+            .is_none());
+    }
 
     #[test]
     fn snapshots_survive_replacement_and_reject_corrupt_data() {
