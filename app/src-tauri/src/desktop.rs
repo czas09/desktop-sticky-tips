@@ -1,0 +1,689 @@
+use std::{error::Error, sync::Mutex};
+
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, PhysicalPosition, Theme, WebviewWindow, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+const WINDOW_LABEL: &str = "main";
+const DEFAULT_SHORTCUTS: [&str; 4] = [
+    "Alt+Space",
+    "Alt+Shift+Space",
+    "Ctrl+Alt+Space",
+    "Ctrl+Shift+Space",
+];
+
+struct RegisteredShortcut {
+    shortcut: Shortcut,
+    name: String,
+}
+
+#[derive(Default)]
+struct DesktopShortcut(Mutex<Option<RegisteredShortcut>>);
+
+pub fn setup(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+    let window = main_window(app)?;
+    window.set_skip_taskbar(true)?;
+    window.set_always_on_top(true)?;
+    place_at_right(&window)?;
+
+    #[cfg(windows)]
+    native::install(&window)?;
+    apply_material(&window, window.theme().unwrap_or(Theme::Light));
+
+    let window_for_events = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            let _ = hide(&window_for_events);
+        }
+        WindowEvent::ThemeChanged(theme) => apply_material(&window_for_events, *theme),
+        _ => {}
+    });
+
+    install_tray(app)?;
+    let shortcut = DEFAULT_SHORTCUTS.iter().find_map(|&name| {
+        let shortcut = name.parse::<Shortcut>().ok()?;
+        register_shortcut(app, shortcut).ok()?;
+        Some(RegisteredShortcut {
+            shortcut,
+            name: name.to_owned(),
+        })
+    });
+    if shortcut.is_none() {
+        eprintln!("全局快捷键均已被占用，请从系统托盘打开窗口并修改快捷键。");
+    }
+    app.manage(DesktopShortcut(Mutex::new(shortcut)));
+    restore(app)?;
+    Ok(())
+}
+
+pub fn restore(app: &AppHandle) -> Result<(), String> {
+    show(&main_window(app)?)
+}
+
+#[tauri::command]
+pub fn current_hotkey(app: AppHandle) -> Option<String> {
+    let state = app.try_state::<DesktopShortcut>()?;
+    let current = state.0.lock().ok()?;
+    current.as_ref().map(|entry| entry.name.clone())
+}
+
+#[tauri::command]
+pub fn configure_window(
+    app: AppHandle,
+    always_on_top: bool,
+    dock_edge_hide: bool,
+    global_hotkey: String,
+    theme: String,
+) -> Result<String, String> {
+    let window = main_window(&app)?;
+    let theme = match theme.as_str() {
+        "system" => None,
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => return Err("主题设置无效。".into()),
+    };
+    let name = global_hotkey.trim();
+    let shortcut = name
+        .parse::<Shortcut>()
+        .map_err(|_| "快捷键格式无效，请输入类似 Alt+Space 或 Ctrl+Shift+K 的组合。")?;
+    let state = app.state::<DesktopShortcut>();
+    let mut current = state.0.lock().map_err(|_| "无法读取当前快捷键。")?;
+    let changed = current.as_ref().is_none_or(|old| old.shortcut != shortcut);
+    if changed {
+        register_shortcut(&app, shortcut).map_err(|_| match current.as_ref() {
+            Some(old) => format!("快捷键 {name} 不可用，当前仍使用 {}。", old.name),
+            None => format!("快捷键 {name} 不可用，请换一个组合。"),
+        })?;
+    }
+
+    let apply = || -> Result<(), String> {
+        window
+            .set_always_on_top(always_on_top)
+            .map_err(|_| "无法更新窗口置顶状态。")?;
+        window.set_theme(theme).map_err(|_| "无法更新窗口主题。")?;
+        apply_material(
+            &window,
+            theme.unwrap_or_else(|| window.theme().unwrap_or(Theme::Light)),
+        );
+        #[cfg(windows)]
+        native::set_enabled(&window, dock_edge_hide)?;
+        #[cfg(not(windows))]
+        let _ = dock_edge_hide;
+        Ok(())
+    };
+    if let Err(error) = apply() {
+        if changed {
+            let _ = app.global_shortcut().unregister(shortcut);
+        }
+        return Err(error);
+    }
+
+    if changed {
+        if let Some(old) = current.as_ref() {
+            if app.global_shortcut().unregister(old.shortcut).is_err() {
+                let _ = app.global_shortcut().unregister(shortcut);
+                return Err(format!("无法替换原快捷键 {}。", old.name));
+            }
+        }
+        *current = Some(RegisteredShortcut {
+            shortcut,
+            name: name.to_owned(),
+        });
+    }
+    Ok(current
+        .as_ref()
+        .map_or(name, |entry| &entry.name)
+        .to_owned())
+}
+
+#[tauri::command]
+pub fn hide_window(app: AppHandle) -> Result<(), String> {
+    hide(&main_window(&app)?)
+}
+
+fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    app.get_webview_window(WINDOW_LABEL)
+        .ok_or_else(|| "找不到小贴士主窗口。".into())
+}
+
+fn place_at_right(window: &WebviewWindow) -> tauri::Result<()> {
+    let Some(monitor) = window.primary_monitor()? else {
+        return Ok(());
+    };
+    let work = monitor.work_area();
+    let size = window.outer_size()?;
+    let gap = (16.0 * monitor.scale_factor()).round() as i32;
+    let x = work.position.x + (work.size.width as i32 - size.width as i32 - gap).max(0);
+    let y = work.position.y + (work.size.height as i32 - size.height as i32).clamp(0, 2 * gap);
+    window.set_position(PhysicalPosition::new(x, y))
+}
+
+fn register_shortcut(
+    app: &AppHandle,
+    shortcut: Shortcut,
+) -> Result<(), tauri_plugin_global_shortcut::Error> {
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                window_action(app, toggle);
+            }
+        })
+}
+
+fn install_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show_tips", "显示小贴士", true, None::<&str>)?;
+    let hide_item = MenuItem::with_id(app, "hide_tips", "隐藏小贴士", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit_tips", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &hide_item, &quit_item])?;
+    let mut tray = TrayIconBuilder::with_id("sticky_tips")
+        .menu(&menu)
+        .tooltip("桌面小贴士")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show_tips" => window_action(app, show),
+            "hide_tips" => window_action(app, hide),
+            "quit_tips" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                window_action(tray.app_handle(), toggle);
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn window_action(app: &AppHandle, action: fn(&WebviewWindow) -> Result<(), String>) {
+    if let Ok(window) = main_window(app) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Err(error) = action(&target) {
+                eprintln!("{error}");
+            }
+        });
+    }
+}
+
+fn toggle(window: &WebviewWindow) -> Result<(), String> {
+    let visible = window.is_visible().map_err(|_| "无法读取窗口状态。")?;
+    let minimized = window.is_minimized().map_err(|_| "无法读取窗口状态。")?;
+    #[cfg(windows)]
+    let collapsed = native::is_collapsed();
+    #[cfg(not(windows))]
+    let collapsed = false;
+    if visible && !minimized && !collapsed {
+        hide(window)
+    } else {
+        show(window)
+    }
+}
+
+fn show(window: &WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    native::hold_open(window)?;
+    window.show().map_err(|_| "无法显示小贴士窗口。")?;
+    if window.is_minimized().map_err(|_| "无法读取窗口状态。")? {
+        window.unminimize().map_err(|_| "无法还原小贴士窗口。")?;
+    }
+    window
+        .set_focus()
+        .map_err(|_| "无法聚焦小贴士窗口。".into())
+}
+
+fn hide(window: &WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|_| "无法隐藏小贴士窗口。")?;
+    #[cfg(windows)]
+    native::hold_open(window)?;
+    Ok(())
+}
+
+fn apply_material(window: &WebviewWindow, theme: Theme) {
+    #[cfg(windows)]
+    {
+        let dark = theme == Theme::Dark;
+        let (r, g, b) = if dark { (30, 41, 59) } else { (246, 249, 253) };
+        let acrylic = if dark { (r, g, b, 120) } else { (r, g, b, 96) };
+        let material = window_vibrancy::apply_mica(window, Some(dark))
+            .or_else(|_| window_vibrancy::apply_acrylic(window, Some(acrylic)))
+            .or_else(|_| window_vibrancy::apply_blur(window, Some(acrylic)));
+        if material.is_err() {
+            let _ = window.set_background_color(Some(tauri::webview::Color(r, g, b, 255)));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, theme);
+}
+
+#[cfg(windows)]
+mod native {
+    use std::{
+        cell::Cell,
+        io,
+        mem::size_of,
+        ptr::null_mut,
+        time::{Duration, Instant},
+    };
+    use tauri::WebviewWindow;
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{
+            CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, SetWindowRgn,
+            MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        },
+        UI::{
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                GetCursorPos, GetWindowRect, IsIconic, IsWindowVisible, KillTimer, SetTimer,
+                SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+                WM_MOVING, WM_NCDESTROY, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER,
+            },
+        },
+    };
+
+    const TIMER_ID: usize = 0x5449_5053;
+    const TIMER_MS: u32 = 60;
+    const HIDE_DELAY: Duration = Duration::from_millis(450);
+    const SNAP_DIP: i32 = 24;
+    const STRIP_DIP: i32 = 7;
+    const EDGE_ORDER: [Edge; 4] = [Edge::Right, Edge::Left, Edge::Top, Edge::Bottom];
+
+    #[derive(Clone, Copy)]
+    enum Edge {
+        Right,
+        Left,
+        Top,
+        Bottom,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Dock {
+        enabled: bool,
+        edge: Option<Edge>,
+        collapsed: bool,
+        in_move_size: bool,
+        moved: bool,
+        wait_for_entry: bool,
+        wait_for_strip_exit: bool,
+        away_since: Option<Instant>,
+    }
+
+    impl Dock {
+        const fn new() -> Self {
+            Self {
+                enabled: true,
+                edge: None,
+                collapsed: false,
+                in_move_size: false,
+                moved: false,
+                wait_for_entry: true,
+                wait_for_strip_exit: false,
+                away_since: None,
+            }
+        }
+    }
+
+    // The subclass and synchronous Tauri commands run on the main window's UI thread.
+    // Copy the state before window APIs that can dispatch messages synchronously.
+    thread_local! {
+        static DOCK: Cell<Dock> = const { Cell::new(Dock::new()) };
+    }
+
+    pub(super) fn install(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
+        let hwnd = window.hwnd()?.0;
+        // SAFETY: Tauri setup runs on the thread that owns this HWND. No ref-data is retained.
+        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, 0) } == 0 {
+            return Err(io::Error::other("无法初始化小贴士贴边控制。").into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_collapsed() -> bool {
+        DOCK.get().collapsed
+    }
+
+    pub(super) fn hold_open(window: &WebviewWindow) -> Result<(), String> {
+        let hwnd = native_handle(window)?;
+        let mut dock = DOCK.get();
+        if !expand(hwnd, &mut dock) {
+            return Err("无法展开小贴士窗口。".into());
+        }
+        DOCK.set(dock);
+        Ok(())
+    }
+
+    pub(super) fn set_enabled(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
+        let hwnd = native_handle(window)?;
+        let mut dock = DOCK.get();
+        if enabled == dock.enabled {
+            return Ok(());
+        }
+        dock.enabled = enabled;
+        if enabled {
+            snap(hwnd, &mut dock, false);
+        } else {
+            if !expand(hwnd, &mut dock) {
+                return Err("无法关闭贴边自动隐藏。".into());
+            }
+            dock.edge = None;
+            stop_timer(hwnd);
+        }
+        DOCK.set(dock);
+        Ok(())
+    }
+
+    fn native_handle(window: &WebviewWindow) -> Result<HWND, String> {
+        window
+            .hwnd()
+            .map(|handle| handle.0)
+            .map_err(|_| "无法读取小贴士窗口句柄。".into())
+    }
+
+    unsafe extern "system" fn subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _subclass_id: usize,
+        _ref_data: usize,
+    ) -> LRESULT {
+        if msg == WM_NCDESTROY {
+            stop_timer(hwnd);
+            DOCK.set(Dock::new());
+            // SAFETY: Remove the callback from its live owner before completing destruction.
+            unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID) };
+        }
+        // SAFETY: Forward messages to the original chain with their unmodified arguments.
+        let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        let mut dock = DOCK.get();
+        match msg {
+            WM_ENTERSIZEMOVE => {
+                dock.in_move_size = true;
+                dock.moved = false;
+                dock.away_since = None;
+            }
+            WM_MOVING => dock.moved = true,
+            WM_EXITSIZEMOVE => {
+                dock.in_move_size = false;
+                if dock.enabled && (dock.moved || dock.edge.is_some()) {
+                    let dragged = dock.moved;
+                    snap(hwnd, &mut dock, dragged);
+                }
+                dock.moved = false;
+            }
+            WM_TIMER if wparam == TIMER_ID => tick(hwnd, &mut dock),
+            WM_SHOWWINDOW if wparam == 0 => stop_timer(hwnd),
+            WM_SHOWWINDOW if dock.edge.is_some() => start_timer(hwnd),
+            // External focus (including a second launch) expands the clipped window as well.
+            WM_ACTIVATE if (wparam & 0xffff) != 0 && dock.collapsed => {
+                expand(hwnd, &mut dock);
+            }
+            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE if !dock.in_move_size => {
+                if let Some(edge) = dock.edge {
+                    if let Some((bounds, work)) = window_and_work_rects(hwnd) {
+                        let aligned = aligned_rect(bounds, work, edge);
+                        move_to(hwnd, bounds, aligned);
+                        if dock.collapsed {
+                            clip(hwnd, aligned, edge);
+                        }
+                    }
+                }
+            }
+            _ => return result,
+        }
+        DOCK.set(dock);
+        result
+    }
+
+    fn snap(hwnd: HWND, dock: &mut Dock, collapse_now: bool) {
+        let Some((bounds, work)) = window_and_work_rects(hwnd) else {
+            return;
+        };
+        let threshold = pixels(hwnd, SNAP_DIP);
+        let cursor = cursor_pos().filter(|&point| contains(work, point));
+        let edge = EDGE_ORDER
+            .into_iter()
+            .map(|edge| (edge, edge_distance(bounds, work, cursor, edge)))
+            .filter(|&(_, distance)| distance <= threshold)
+            .min_by_key(|&(_, distance)| distance)
+            .map(|(edge, _)| edge);
+
+        dock.edge = edge;
+        if let Some(edge) = edge {
+            let aligned = aligned_rect(bounds, work, edge);
+            move_to(hwnd, bounds, aligned);
+            if collapse_now {
+                collapse(hwnd, dock, aligned, edge);
+            }
+            // SAFETY: During subclass processing the HWND is owned by this thread.
+            if unsafe { IsWindowVisible(hwnd) } != 0 {
+                start_timer(hwnd);
+            }
+        } else {
+            expand(hwnd, dock);
+            stop_timer(hwnd);
+        }
+    }
+
+    fn tick(hwnd: HWND, dock: &mut Dock) {
+        let Some(edge) = dock.edge else { return };
+        // SAFETY: This timer belongs to the subclassed window on the same thread.
+        if dock.in_move_size || unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 } {
+            return;
+        }
+        let (Some(bounds), Some(point)) = (window_rect(hwnd), cursor_pos()) else {
+            return;
+        };
+        if dock.collapsed {
+            let strip = strip_rect(bounds, edge, pixels(hwnd, STRIP_DIP));
+            if !contains(strip, point) {
+                dock.wait_for_strip_exit = false;
+            } else if !dock.wait_for_strip_exit && expand(hwnd, dock) {
+                dock.wait_for_entry = false;
+                // SAFETY: Reveal above ordinary windows without stealing keyboard focus.
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    )
+                };
+            }
+            return;
+        }
+
+        // SAFETY: Query the current system button states to avoid collapsing during selection.
+        let button_down = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+            .into_iter()
+            .any(|button| unsafe { GetAsyncKeyState(i32::from(button)) < 0 });
+        if contains(bounds, point) {
+            dock.wait_for_entry = false;
+            dock.away_since = None;
+        } else if button_down || dock.wait_for_entry {
+            dock.away_since = None;
+        } else if dock.away_since.get_or_insert_with(Instant::now).elapsed() >= HIDE_DELAY {
+            collapse(hwnd, dock, bounds, edge);
+        }
+    }
+
+    fn collapse(hwnd: HWND, dock: &mut Dock, bounds: RECT, edge: Edge) {
+        if clip(hwnd, bounds, edge) {
+            dock.collapsed = true;
+            dock.wait_for_strip_exit = true;
+            dock.away_since = None;
+        }
+    }
+
+    fn expand(hwnd: HWND, dock: &mut Dock) -> bool {
+        // SAFETY: Removing the region restores the whole window and invalidates the clip.
+        if dock.collapsed && unsafe { SetWindowRgn(hwnd, null_mut(), 1) } == 0 {
+            return false;
+        }
+        dock.collapsed = false;
+        dock.wait_for_entry = true;
+        dock.wait_for_strip_exit = false;
+        dock.away_since = None;
+        true
+    }
+
+    fn clip(hwnd: HWND, bounds: RECT, edge: Edge) -> bool {
+        // The window keeps its full size on its own monitor. Only the narrow edge is visible
+        // and hit-testable, even if the desktop continues on an adjacent screen.
+        let strip = strip_rect(bounds, edge, pixels(hwnd, STRIP_DIP));
+        // SAFETY: The region uses coordinates relative to the window's upper-left corner.
+        unsafe {
+            let region = CreateRectRgn(
+                strip.left - bounds.left,
+                strip.top - bounds.top,
+                strip.right - bounds.left,
+                strip.bottom - bounds.top,
+            );
+            if region.is_null() {
+                return false;
+            }
+            if SetWindowRgn(hwnd, region, 1) == 0 {
+                DeleteObject(region);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn start_timer(hwnd: HWND) {
+        // SAFETY: The HWND is live and belongs to the current UI thread.
+        unsafe { SetTimer(hwnd, TIMER_ID, TIMER_MS, None) };
+    }
+
+    fn stop_timer(hwnd: HWND) {
+        // SAFETY: This ID is scoped to the subclassed HWND.
+        unsafe { KillTimer(hwnd, TIMER_ID) };
+    }
+
+    fn pixels(hwnd: HWND, dip: i32) -> i32 {
+        // SAFETY: Read the DPI of the live Tauri window.
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let dpi = if dpi == 0 { 96 } else { dpi as i32 };
+        (dip * dpi + 48) / 96
+    }
+
+    fn window_rect(hwnd: HWND) -> Option<RECT> {
+        let mut bounds = RECT::default();
+        // SAFETY: Supply a writable RECT to the owning thread's live window.
+        (unsafe { GetWindowRect(hwnd, &mut bounds) } != 0).then_some(bounds)
+    }
+
+    fn window_and_work_rects(hwnd: HWND) -> Option<(RECT, RECT)> {
+        let bounds = window_rect(hwnd)?;
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: GetMonitorInfoW receives a MONITORINFO with its size initialized.
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+                return None;
+            }
+        }
+        Some((bounds, info.rcWork))
+    }
+
+    fn cursor_pos() -> Option<POINT> {
+        let mut point = POINT::default();
+        // SAFETY: GetCursorPos writes into a local POINT.
+        (unsafe { GetCursorPos(&mut point) } != 0).then_some(point)
+    }
+
+    fn move_to(hwnd: HWND, bounds: RECT, aligned: RECT) {
+        if bounds.left != aligned.left || bounds.top != aligned.top {
+            // SAFETY: The position is in desktop coordinates, with size/focus/z-order preserved.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    aligned.left,
+                    aligned.top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                )
+            };
+        }
+    }
+
+    fn contains(bounds: RECT, point: POINT) -> bool {
+        point.x >= bounds.left
+            && point.x < bounds.right
+            && point.y >= bounds.top
+            && point.y < bounds.bottom
+    }
+
+    fn edge_distance(bounds: RECT, work: RECT, cursor: Option<POINT>, edge: Edge) -> i32 {
+        let (offset, cursor_distance) = match edge {
+            Edge::Right => (work.right - bounds.right, cursor.map(|p| work.right - p.x)),
+            Edge::Left => (bounds.left - work.left, cursor.map(|p| p.x - work.left)),
+            Edge::Top => (bounds.top - work.top, cursor.map(|p| p.y - work.top)),
+            Edge::Bottom => (
+                work.bottom - bounds.bottom,
+                cursor.map(|p| work.bottom - p.y),
+            ),
+        };
+        // A pointer at the edge also counts when the window already overhangs it.
+        if offset < 0 {
+            offset.abs().min(cursor_distance.unwrap_or(i32::MAX))
+        } else {
+            offset
+        }
+    }
+
+    fn aligned_rect(bounds: RECT, work: RECT, edge: Edge) -> RECT {
+        let width = bounds.right - bounds.left;
+        let height = bounds.bottom - bounds.top;
+        let rightmost = (work.right - width).max(work.left);
+        let bottommost = (work.bottom - height).max(work.top);
+        let (left, top) = match edge {
+            Edge::Right => (work.right - width, bounds.top.clamp(work.top, bottommost)),
+            Edge::Left => (work.left, bounds.top.clamp(work.top, bottommost)),
+            Edge::Top => (bounds.left.clamp(work.left, rightmost), work.top),
+            Edge::Bottom => (
+                bounds.left.clamp(work.left, rightmost),
+                work.bottom - height,
+            ),
+        };
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
+    fn strip_rect(mut bounds: RECT, edge: Edge, thickness: i32) -> RECT {
+        match edge {
+            Edge::Right => bounds.left = (bounds.right - thickness).max(bounds.left),
+            Edge::Left => bounds.right = (bounds.left + thickness).min(bounds.right),
+            Edge::Top => bounds.bottom = (bounds.top + thickness).min(bounds.bottom),
+            Edge::Bottom => bounds.top = (bounds.bottom - thickness).max(bounds.top),
+        }
+        bounds
+    }
+}
