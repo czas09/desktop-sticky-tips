@@ -11,9 +11,13 @@
 - 待办支持回车录入与 `#标签`、双击编辑、快捷换色和完成后撤销。复制类卡片点击正文区即可复制，旁边的按钮用于管理条目。按住 `Shift` 点击含 `{{变量}}` 的提示词可填词后复制。
 - 新建网址时可从剪贴板预填完整的 HTTP(S) 链接。应用尝试从公开站点读取标题和图标。内网、无响应或图标格式不支持的站点使用彩色首字徽章，收藏和浏览器打开功能仍可使用。
 
+## 登录后自动启动
+
+构建正式版后，在 `app` 目录执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-startup.ps1 -Launch`。脚本把程序安装到当前用户的 `%LOCALAPPDATA%\Programs\DesktopStickyTips`，并创建当前用户的 Windows 启动快捷方式。安装后的程序继续使用现有的数据目录。可在 Windows 的「设置 → 应用 → 启动」关闭自启动。
+
 ## 数据
 
-默认数据文件为 `%LOCALAPPDATA%\com.desktopstickytips.widget\sticky-tips.json`。首次使用会载入可编辑的示例。设置里的「选择」可以切换数据目录。目标目录为空时会写入当前数据，若已有 `sticky-tips.json` 则加载目标条目。原目录中的文件会保留。使用同步盘时，建议避免多个设备同时编辑同一份文件。
+默认数据文件为 `%LOCALAPPDATA%\com.desktopstickytips.widget\sticky-tips.json`。首次使用会载入可编辑的示例。设置里的「选择」可以切换数据目录。目标目录为空时会写入当前数据，若已有 `sticky-tips.json` 则加载目标条目。原目录中的文件会保留。编辑后会立即排队写入本地 JSON，托盘「退出」会等待保存完成。若开机时自定义目录中的文件尚未同步或挂载，可在文件可用后点击「重试」。使用同步盘时，建议避免多个设备同时编辑同一份文件。
 
 ## 构建和复测
 
