@@ -29,32 +29,32 @@
 }
 
 [data-theme="dark"] {
-  --window-top: rgba(107, 87, 30, .98);
-  --window-bottom: rgba(57, 45, 21, .98);
-  --panel-top: #64501e;
-  --panel-solid: #3d3016;
-  --overlay-scrim: rgba(25, 19, 6, .34);
-  --surface-window-border: rgba(255, 223, 132, .32);
-  --surface-window-outer-border: rgba(234, 188, 81, .39);
-  --surface-card: rgba(82, 68, 32, .93);
-  --surface-card-hover: #695522;
-  --surface-input: #493a1b;
-  --surface-pill: rgba(255, 218, 110, .07);
-  --surface-pill-hover: rgba(255, 218, 110, .10);
-  --surface-tab-track: rgba(33, 24, 8, .46);
-  --text-primary: #fff5d8;
-  --text-secondary: #fae9b8;
-  --text-muted: #f8e5b0;
-  --text-placeholder: #f0dda5;
-  --border-subtle: rgba(244, 204, 109, .23);
-  --border-strong: rgba(244, 204, 109, .43);
+  --window-top: #26262a;
+  --window-bottom: #141416;
+  --panel-top: #26262a;
+  --panel-solid: #1a1a1d;
+  --overlay-scrim: rgba(8, 8, 10, .50);
+  --surface-window-border: rgba(255, 255, 255, .10);
+  --surface-window-outer-border: rgba(255, 255, 255, .16);
+  --surface-card: #232326;
+  --surface-card-hover: #2e2e33;
+  --surface-input: #19191c;
+  --surface-pill: rgba(255, 255, 255, .06);
+  --surface-pill-hover: rgba(255, 255, 255, .10);
+  --surface-tab-track: rgba(0, 0, 0, .26);
+  --text-primary: #ffe34f;
+  --text-secondary: #ffdf66;
+  --text-muted: #f2d36a;
+  --text-placeholder: #e5c759;
+  --border-subtle: rgba(255, 255, 255, .13);
+  --border-strong: rgba(255, 224, 93, .48);
   --divider-action: var(--border-subtle);
-  --accent-primary: #ffe391;
-  --accent-gradient-start: #ffe485;
-  --accent-fill: #f5c844;
-  --accent-fill-hover: #ffdb65;
-  --accent-primary-fg: #322407;
-  --accent-soft: rgba(255, 215, 105, .11);
+  --accent-primary: var(--text-primary);
+  --accent-gradient-start: #37332a;
+  --accent-fill: #282621;
+  --accent-fill-hover: #393428;
+  --accent-primary-fg: var(--text-primary);
+  --accent-soft: rgba(255, 218, 90, .12);
 }
 
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
@@ -190,3 +190,12 @@ button:disabled { cursor: default; opacity: .65; }
 
 .todo-checkbox:checked { background: var(--accent-fill); border-color: var(--accent-primary); }
 .todo-checkbox:checked::after { color: var(--accent-primary-fg); }
+
+[data-theme="dark"] :is(.tab-btn.is-active, .filter-pill.is-active, .btn-primary) {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+[data-theme="dark"] .sticky-widget :is(input, textarea)::placeholder {
+  color: var(--text-placeholder);
+  opacity: 1;
+}
+[data-theme="dark"] .todo-checkbox:not(:checked) { background: var(--surface-input); }

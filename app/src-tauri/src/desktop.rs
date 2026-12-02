@@ -272,7 +272,7 @@ fn apply_material(window: &WebviewWindow, theme: Theme) {
     #[cfg(windows)]
     {
         let dark = theme == Theme::Dark;
-        let (r, g, b) = if dark { (62, 50, 22) } else { (251, 234, 177) };
+        let (r, g, b) = if dark { (24, 24, 27) } else { (251, 234, 177) };
         let acrylic = if dark { (r, g, b, 120) } else { (r, g, b, 96) };
         let material = window_vibrancy::apply_mica(window, Some(dark))
             .or_else(|_| window_vibrancy::apply_acrylic(window, Some(acrylic)))
