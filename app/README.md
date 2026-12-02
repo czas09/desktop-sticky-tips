@@ -11,9 +11,11 @@
 - 待办支持回车录入与 `#标签`、双击编辑、快捷换色和完成后撤销。复制类卡片点击正文区即可复制，旁边的按钮用于管理条目。按住 `Shift` 点击含 `{{变量}}` 的提示词可填词后复制。
 - 新建网址时可从剪贴板预填完整的 HTTP(S) 链接。应用尝试从公开站点读取标题和图标。内网、无响应或图标格式不支持的站点使用彩色首字徽章，收藏和浏览器打开功能仍可使用。
 
-## 登录后自动启动
+## 安装和登录自启动
 
-构建正式版后，在 `app` 目录执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-startup.ps1 -Launch`。脚本把程序安装到当前用户的 `%LOCALAPPDATA%\Programs\DesktopStickyTips`，并创建当前用户的 Windows 启动快捷方式。安装后的程序继续使用现有的数据目录。可在 Windows 的「设置 → 应用 → 启动」关闭自启动。
+运行 Windows x64 安装包即可为当前账户安装。安装会创建 Windows 登录启动快捷方式，卸载时会移除该快捷方式。安装后可在 Windows 的「设置 → 应用 → 启动」管理自启动。
+
+构建正式版后，也可在 `app` 目录运行安装脚本 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-startup.ps1 -Launch`。脚本把程序安装到当前用户的 `%LOCALAPPDATA%\Programs\DesktopStickyTips`，并创建当前用户的 Windows 启动快捷方式。安装后的程序继续使用现有的数据目录。可在 Windows 的「设置 → 应用 → 启动」关闭自启动。
 
 ## 数据
 
@@ -29,7 +31,7 @@ npm run desktop -- dev
 npm run desktop -- build --no-bundle
 ```
 
-可执行文件位于 `src-tauri/target/release/desktop-sticky-tips.exe`。需要生成 NSIS 安装包时可去掉 `--no-bundle`。
+可执行文件位于 `src-tauri/target/release/desktop-sticky-tips.exe`。执行 `npm run desktop -- build --bundles nsis` 可生成 Windows x64 安装包，产物位于 `src-tauri/target/release/bundle/nsis/`。
 
 运行 `npm run dev` 后，可以用安装了 Playwright 的 Python 环境执行 `python tests/ui_smoke.py`。脚本使用隔离的 Edge 测试配置，验证录入、撤销、复制、变量替换、热区隔离、双栏阈值、主题及重载。运行 Rust 检查前执行 `npm run build`，然后在 `src-tauri` 执行 `cargo test --release --locked --features custom-protocol`。
 
