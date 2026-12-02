@@ -145,6 +145,17 @@ pub fn hide_window(app: AppHandle) -> Result<(), String> {
     hide(&main_window(&app)?)
 }
 
+#[tauri::command]
+pub fn set_compact_window(app: AppHandle, compact: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    return native::set_compact(&main_window(&app)?, compact);
+    #[cfg(not(windows))]
+    {
+        let _ = (app, compact);
+        Err("桌面小窗需要 Windows。".into())
+    }
+}
+
 fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window(WINDOW_LABEL)
         .ok_or_else(|| "找不到小贴士主窗口。".into())
@@ -221,7 +232,7 @@ fn toggle(window: &WebviewWindow) -> Result<(), String> {
     let visible = window.is_visible().map_err(|_| "无法读取窗口状态。")?;
     let minimized = window.is_minimized().map_err(|_| "无法读取窗口状态。")?;
     #[cfg(windows)]
-    let collapsed = native::is_collapsed();
+    let collapsed = native::is_collapsed() || native::is_compact();
     #[cfg(not(windows))]
     let collapsed = false;
     if visible && !minimized && !collapsed {
@@ -233,7 +244,10 @@ fn toggle(window: &WebviewWindow) -> Result<(), String> {
 
 fn show(window: &WebviewWindow) -> Result<(), String> {
     #[cfg(windows)]
-    native::hold_open(window)?;
+    {
+        native::set_compact(window, false)?;
+        native::hold_open(window)?;
+    }
     window.show().map_err(|_| "无法显示小贴士窗口。")?;
     if window.is_minimized().map_err(|_| "无法读取窗口状态。")? {
         window.unminimize().map_err(|_| "无法还原小贴士窗口。")?;
@@ -254,7 +268,7 @@ fn apply_material(window: &WebviewWindow, theme: Theme) {
     #[cfg(windows)]
     {
         let dark = theme == Theme::Dark;
-        let (r, g, b) = if dark { (30, 41, 59) } else { (246, 249, 253) };
+        let (r, g, b) = if dark { (29, 23, 17) } else { (248, 239, 218) };
         let acrylic = if dark { (r, g, b, 120) } else { (r, g, b, 96) };
         let material = window_vibrancy::apply_mica(window, Some(dark))
             .or_else(|_| window_vibrancy::apply_acrylic(window, Some(acrylic)))
@@ -276,12 +290,13 @@ mod native {
         ptr::null_mut,
         time::{Duration, Instant},
     };
-    use tauri::WebviewWindow;
+    use tauri::{LogicalSize, WebviewWindow};
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, SetWindowRgn,
-            MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
+            MonitorFromWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, RGN_AND,
+            RGN_ERROR,
         },
         UI::{
             HiDpi::GetDpiForWindow,
@@ -289,9 +304,10 @@ mod native {
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 GetCursorPos, GetWindowRect, IsIconic, IsWindowVisible, KillTimer, SetTimer,
-                SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-                WM_MOVING, WM_NCDESTROY, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER,
+                SetWindowPos, HWND_TOP, MINMAXINFO, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+                WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_MOVING, WM_NCDESTROY, WM_SETTINGCHANGE,
+                WM_SHOWWINDOW, WM_SIZE, WM_TIMER,
             },
         },
     };
@@ -301,6 +317,9 @@ mod native {
     const HIDE_DELAY: Duration = Duration::from_millis(450);
     const SNAP_DIP: i32 = 24;
     const STRIP_DIP: i32 = 7;
+    const CORNER_DIAMETER_DIP: i32 = 28;
+    const COMPACT_WIDTH_DIP: i32 = 272;
+    const COMPACT_HEIGHT_DIP: i32 = 50;
     const EDGE_ORDER: [Edge; 4] = [Edge::Right, Edge::Left, Edge::Top, Edge::Bottom];
 
     #[derive(Clone, Copy)]
@@ -342,6 +361,7 @@ mod native {
     // Copy the state before window APIs that can dispatch messages synchronously.
     thread_local! {
         static DOCK: Cell<Dock> = const { Cell::new(Dock::new()) };
+        static FULL_SIZE: Cell<Option<LogicalSize<f64>>> = const { Cell::new(None) };
     }
 
     pub(super) fn install(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
@@ -349,6 +369,72 @@ mod native {
         // SAFETY: Tauri setup runs on the thread that owns this HWND. No ref-data is retained.
         if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, 0) } == 0 {
             return Err(io::Error::other("无法初始化小贴士贴边控制。").into());
+        }
+        refresh_region(hwnd, false, None);
+        Ok(())
+    }
+
+    pub(super) fn is_compact() -> bool {
+        FULL_SIZE.get().is_some()
+    }
+
+    pub(super) fn set_compact(window: &WebviewWindow, compact: bool) -> Result<(), String> {
+        let previous = FULL_SIZE.get();
+        if previous.is_some() == compact {
+            return Ok(());
+        }
+        let hwnd = native_handle(window)?;
+        let (bounds, work) = window_and_work_rects(hwnd).ok_or("无法读取窗口和屏幕尺寸。")?;
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let old_width = bounds.right - bounds.left;
+        let old_height = bounds.bottom - bounds.top;
+        let (width, height, saved) = if let Some(full) = previous {
+            let size = full.to_physical::<i32>(scale);
+            (size.width, size.height, None)
+        } else {
+            let full =
+                LogicalSize::new(f64::from(old_width) / scale, f64::from(old_height) / scale);
+            (
+                pixels(hwnd, COMPACT_WIDTH_DIP),
+                pixels(hwnd, COMPACT_HEIGHT_DIP),
+                Some(full),
+            )
+        };
+        let left = if bounds.left + bounds.right >= work.left + work.right {
+            bounds.right - width
+        } else {
+            bounds.left
+        };
+        let top = if bounds.top + bounds.bottom >= work.top + work.bottom {
+            bounds.bottom - height
+        } else {
+            bounds.top
+        };
+        let left = left.clamp(work.left, (work.right - width).max(work.left));
+        let top = top.clamp(work.top, (work.bottom - height).max(work.top));
+        hold_open(window)?;
+        let dock = DOCK.get();
+        FULL_SIZE.set(saved);
+        // SAFETY: Resize the live frameless HWND on its UI thread. WM_SIZE updates its mask.
+        if unsafe {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                left,
+                top,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        } == 0
+        {
+            FULL_SIZE.set(previous);
+            return Err("无法更改小贴士窗口尺寸。".into());
+        }
+        if compact {
+            stop_timer(hwnd);
+        } else if dock.edge.is_some() {
+            start_timer(hwnd);
         }
         Ok(())
     }
@@ -405,6 +491,7 @@ mod native {
         if msg == WM_NCDESTROY {
             stop_timer(hwnd);
             DOCK.set(Dock::new());
+            FULL_SIZE.set(None);
             // SAFETY: Remove the callback from its live owner before completing destruction.
             unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID) };
         }
@@ -420,15 +507,32 @@ mod native {
             WM_MOVING => dock.moved = true,
             WM_EXITSIZEMOVE => {
                 dock.in_move_size = false;
-                if dock.enabled && (dock.moved || dock.edge.is_some()) {
+                if is_compact() {
+                    if dock.moved {
+                        dock.edge = None;
+                    }
+                } else if dock.enabled && (dock.moved || dock.edge.is_some()) {
                     let dragged = dock.moved;
                     snap(hwnd, &mut dock, dragged);
                 }
                 dock.moved = false;
             }
-            WM_TIMER if wparam == TIMER_ID => tick(hwnd, &mut dock),
+            WM_GETMINMAXINFO if is_compact() && lparam != 0 => {
+                // SAFETY: Windows supplies a writable MINMAXINFO for this synchronous message.
+                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                let size = POINT {
+                    x: pixels(hwnd, COMPACT_WIDTH_DIP),
+                    y: pixels(hwnd, COMPACT_HEIGHT_DIP),
+                };
+                info.ptMinTrackSize = size;
+                info.ptMaxTrackSize = size;
+            }
+            WM_SIZE if unsafe { IsIconic(hwnd) } == 0 => {
+                refresh_region(hwnd, dock.collapsed, dock.edge)
+            }
+            WM_TIMER if wparam == TIMER_ID && !is_compact() => tick(hwnd, &mut dock),
             WM_SHOWWINDOW if wparam == 0 => stop_timer(hwnd),
-            WM_SHOWWINDOW if dock.edge.is_some() => start_timer(hwnd),
+            WM_SHOWWINDOW if dock.edge.is_some() && !is_compact() => start_timer(hwnd),
             // External focus (including a second launch) expands the clipped window as well.
             WM_ACTIVATE if (wparam & 0xffff) != 0 && dock.collapsed => {
                 expand(hwnd, &mut dock);
@@ -438,11 +542,9 @@ mod native {
                     if let Some((bounds, work)) = window_and_work_rects(hwnd) {
                         let aligned = aligned_rect(bounds, work, edge);
                         move_to(hwnd, bounds, aligned);
-                        if dock.collapsed {
-                            clip(hwnd, aligned, edge);
-                        }
                     }
                 }
+                refresh_region(hwnd, dock.collapsed, dock.edge);
             }
             _ => return result,
         }
@@ -526,7 +628,7 @@ mod native {
     }
 
     fn collapse(hwnd: HWND, dock: &mut Dock, bounds: RECT, edge: Edge) {
-        if clip(hwnd, bounds, edge) {
+        if window_region(hwnd, bounds, Some(edge)) {
             dock.collapsed = true;
             dock.wait_for_strip_exit = true;
             dock.away_since = None;
@@ -534,8 +636,9 @@ mod native {
     }
 
     fn expand(hwnd: HWND, dock: &mut Dock) -> bool {
-        // SAFETY: Removing the region restores the whole window and invalidates the clip.
-        if dock.collapsed && unsafe { SetWindowRgn(hwnd, null_mut(), 1) } == 0 {
+        if dock.collapsed
+            && !window_rect(hwnd).is_some_and(|bounds| window_region(hwnd, bounds, None))
+        {
             return false;
         }
         dock.collapsed = false;
@@ -545,20 +648,45 @@ mod native {
         true
     }
 
-    fn clip(hwnd: HWND, bounds: RECT, edge: Edge) -> bool {
-        // The window keeps its full size on its own monitor. Only the narrow edge is visible
-        // and hit-testable, even if the desktop continues on an adjacent screen.
-        let strip = strip_rect(bounds, edge, pixels(hwnd, STRIP_DIP));
-        // SAFETY: The region uses coordinates relative to the window's upper-left corner.
+    fn refresh_region(hwnd: HWND, collapsed: bool, edge: Option<Edge>) {
+        if let Some(bounds) = window_rect(hwnd) {
+            window_region(hwnd, bounds, edge.filter(|_| collapsed));
+        }
+    }
+
+    fn window_region(hwnd: HWND, bounds: RECT, edge: Option<Edge>) -> bool {
+        let diameter = pixels(hwnd, CORNER_DIAMETER_DIP);
+        // SAFETY: The region uses window-local coordinates. Windows takes ownership only if set succeeds.
         unsafe {
-            let region = CreateRectRgn(
-                strip.left - bounds.left,
-                strip.top - bounds.top,
-                strip.right - bounds.left,
-                strip.bottom - bounds.top,
+            let region = CreateRoundRectRgn(
+                0,
+                0,
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top,
+                diameter,
+                diameter,
             );
             if region.is_null() {
                 return false;
+            }
+            if let Some(edge) = edge {
+                let strip = strip_rect(bounds, edge, pixels(hwnd, STRIP_DIP));
+                let clip = CreateRectRgn(
+                    strip.left - bounds.left,
+                    strip.top - bounds.top,
+                    strip.right - bounds.left,
+                    strip.bottom - bounds.top,
+                );
+                if clip.is_null() {
+                    DeleteObject(region);
+                    return false;
+                }
+                let combined = CombineRgn(region, region, clip, RGN_AND);
+                DeleteObject(clip);
+                if combined == RGN_ERROR {
+                    DeleteObject(region);
+                    return false;
+                }
             }
             if SetWindowRgn(hwnd, region, 1) == 0 {
                 DeleteObject(region);

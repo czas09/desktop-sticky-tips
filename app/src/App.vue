@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertCircle, Check, Eye, Minus, Pin, Search, Settings, X } from 'lucide-vue-next'
+import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, hide, load, openBookmark, pageMetadata, save } from './native'
+import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, hide, load, openBookmark, pageMetadata, save, setCompactWindow } from './native'
 import { defaultGroups, fillVariables, initialData, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type Panel, type PromptItem } from './model'
 
 type Item = PromptItem | BookmarkItem
@@ -12,6 +12,7 @@ const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' },
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const wide = ref(innerWidth >= 720)
+const compact = ref(innerHeight < 100)
 const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
 const promptPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const bookmarkPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
@@ -38,7 +39,10 @@ const rightPanel = computed(() => active.value === 'todo' ? other.value : active
 const effectiveTheme = computed(() => settings.value?.theme ?? data.value.settings.theme)
 const effectiveOpacity = computed(() => settings.value?.opacity ?? data.value.settings.opacity)
 
-function resize() { wide.value = innerWidth >= 720 }
+function resize() {
+  wide.value = innerWidth >= 720
+  compact.value = innerHeight < 100
+}
 function applyTheme() {
   const theme = effectiveTheme.value
   document.documentElement.dataset.theme = theme === 'system' ? (night.matches ? 'dark' : 'light') : theme
@@ -269,42 +273,59 @@ function startWindowDrag(event: MouseEvent) {
   if (event.button === 0 && !(event.target as Element).closest('button, .tab-group, .header-actions')) void dragWindow().catch(() => {})
 }
 function hideWindow() { flush(); void hide().catch(error => showToast(String(error))) }
+async function toggleCompact() {
+  const next = !compact.value
+  opacityPopover.value = false
+  if (next) flush()
+  try { await setCompactWindow(next) }
+  catch (error) { showToast(String(error)) }
+}
 </script>
 
 <template>
-  <main class="sticky-widget" :class="{ 'is-wide': wide }" :style="{ '--surface-alpha': effectiveOpacity }" aria-label="Windows 桌面小贴士">
-    <header class="widget-header" @mousedown="startWindowDrag">
-      <nav class="tab-group" role="tablist" aria-label="小贴士功能" @keydown="tabKeys">
-        <button v-for="panel in panels" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
-      </nav>
-      <span class="drag-space" title="拖动窗口"></span>
-      <div class="header-actions">
-        <button class="icon-btn" title="搜索" aria-label="搜索" @click="focusSearch"><Search :size="15"/></button>
-        <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
-        <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
-        <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
-        <button class="icon-btn hide-btn" title="隐藏到托盘" aria-label="隐藏到托盘" @click="hideWindow"><Minus :size="16"/></button>
-      </div>
+  <main class="sticky-widget" :class="{ 'is-wide': wide, 'is-compact': compact }" :style="{ '--surface-alpha': effectiveOpacity }" aria-label="Windows 桌面小贴士">
+    <header v-if="compact" class="compact-header" @mousedown="startWindowDrag">
+      <span class="compact-grip" title="拖动窗口"><GripVertical :size="16" /></span>
+      <button class="compact-restore" type="button" aria-label="展开桌面小贴士" title="展开桌面小贴士" @click="toggleCompact">
+        <StickyNote :size="16" aria-hidden="true" />
+        <span>桌面小贴士</span>
+        <ChevronDown :size="17" aria-hidden="true" />
+      </button>
     </header>
+    <div v-show="!compact" class="full-window">
+      <header class="widget-header" @mousedown="startWindowDrag">
+        <nav class="tab-group" role="tablist" aria-label="小贴士功能" @keydown="tabKeys">
+          <button v-for="panel in panels" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
+        </nav>
+        <span class="drag-space" title="拖动窗口"></span>
+        <div class="header-actions">
+          <button class="icon-btn" title="搜索" aria-label="搜索" @click="focusSearch"><Search :size="15"/></button>
+          <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
+          <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
+          <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
+          <button class="icon-btn" title="最小化到桌面小窗" aria-label="最小化到桌面小窗" @click="toggleCompact"><Minus :size="16"/></button>
+        </div>
+      </header>
 
-    <div v-if="opacityPopover" class="opacity-popover" @keydown.esc="opacityPopover = false">
-      <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
-      <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
-    </div>
-    <div v-if="ready" class="workspace" :class="{ split: wide }">
-      <TodoPanel v-show="wide || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
-      <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove" @copy="copy" />
-      <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove" @copy="copy" @open="openUrl" />
-    </div>
-    <div v-else class="workspace load-state">
-      <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
-      <p v-else role="status">正在读取本地数据…</p>
-    </div>
+      <div v-if="opacityPopover" class="opacity-popover" @keydown.esc="opacityPopover = false">
+        <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
+        <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
+      </div>
+      <div v-if="ready" class="workspace" :class="{ split: wide }">
+        <TodoPanel v-show="wide || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
+        <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove" @copy="copy" />
+        <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove" @copy="copy" @open="openUrl" />
+      </div>
+      <div v-else class="workspace load-state">
+        <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
+        <p v-else role="status">正在读取本地数据…</p>
+      </div>
 
-    <footer class="widget-footer">
-      <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
-      <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span></template>
-    </footer>
+      <footer class="widget-footer">
+        <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span></template>
+      </footer>
+    </div>
 
     <Transition name="toast"><div v-if="toast" class="undo-toast" role="status"><Check v-if="toast.undo" :size="14"/><span>{{ toast.text }}</span><button v-if="toast.undo" class="link-btn" @click="undoToast">撤销</button><button class="icon-btn" aria-label="关闭消息" @click="toast = null"><X :size="14"/></button></div></Transition>
 

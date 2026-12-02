@@ -35,7 +35,8 @@ fn main() {
             open_bookmark,
             desktop::configure_window,
             desktop::current_hotkey,
-            desktop::hide_window
+            desktop::hide_window,
+            desktop::set_compact_window
         ])
         .run(tauri::generate_context!())
         .expect("桌面小贴士启动失败");

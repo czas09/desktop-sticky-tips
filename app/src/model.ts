@@ -103,7 +103,7 @@ export function initialData(directory = ''): AppData {
   const now = Date.now()
   return {
     version: 1,
-    settings: { theme: 'system', opacity: 1, alwaysOnTop: true, dockEdgeHide: true, globalHotkey: 'Alt+Space', autoHideAfterCopy: false, dataDir: directory },
+    settings: { theme: 'dark', opacity: 1, alwaysOnTop: true, dockEdgeHide: true, globalHotkey: 'Alt+Space', autoHideAfterCopy: false, dataDir: directory },
     todos: [
       ['整理 Q4 需求评审文档', 'red', ['工作', '紧急']], ['跟进设计稿走查意见', 'amber', ['跟进']],
       ['核对本周项目排期', 'blue', ['今天', '工作']], ['更新项目知识库', 'green', ['工作']],

@@ -21,6 +21,7 @@ export const configure = (settings: AppSettings): Promise<string> => desktop ? i
   globalHotkey: settings.globalHotkey, theme: settings.theme,
 }) : Promise.resolve(settings.globalHotkey)
 export const currentHotkey = (): Promise<string | null> => desktop ? invoke('current_hotkey') : Promise.resolve('Alt+Space')
+export const setCompactWindow = (compact: boolean) => desktop ? invoke<void>('set_compact_window', { compact }) : Promise.resolve()
 export const hide = () => desktop ? invoke('hide_window') : Promise.resolve()
 export const dragWindow = () => desktop ? getCurrentWindow().startDragging() : Promise.resolve()
 export const clipboardRead = () => desktop ? readText() : navigator.clipboard.readText()
