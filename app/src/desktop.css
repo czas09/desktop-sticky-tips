@@ -1,58 +1,60 @@
-/* The desktop build layers its warm palette over the shared design tokens. */
+/* The desktop build layers its yellow palette over the shared design tokens. */
 :root, [data-theme="light"] {
-  --window-top: rgba(255, 249, 231, .96);
-  --window-bottom: rgba(237, 224, 194, .96);
-  --panel-top: #fff7e4;
-  --panel-solid: #f2e5c9;
-  --overlay-scrim: rgba(47, 30, 14, .22);
-  --surface-window-border: #fffaeb;
-  --surface-window-outer-border: rgba(123, 91, 44, .24);
-  --surface-card: rgba(255, 251, 238, .75);
-  --surface-card-hover: rgba(255, 251, 238, .94);
-  --surface-input: #fbf2dd;
-  --surface-pill: rgba(159, 115, 49, .13);
-  --surface-pill-hover: rgba(159, 115, 49, .21);
+  --window-top: rgba(255, 249, 218, .96);
+  --window-bottom: rgba(250, 224, 145, .96);
+  --panel-top: #fff8da;
+  --panel-solid: #fae9b2;
+  --overlay-scrim: rgba(56, 39, 10, .22);
+  --surface-window-border: #fff9e4;
+  --surface-window-outer-border: rgba(118, 84, 18, .24);
+  --surface-card: rgba(255, 252, 234, .79);
+  --surface-card-hover: rgba(255, 252, 234, .96);
+  --surface-input: #fff7d9;
+  --surface-pill: rgba(154, 104, 12, .13);
+  --surface-pill-hover: rgba(154, 104, 12, .21);
   --surface-tab-track: var(--surface-pill);
-  --text-primary: #33291b;
-  --text-secondary: #5a4930;
-  --text-muted: #6d5738;
-  --text-placeholder: #765f40;
-  --border-subtle: rgba(117, 80, 24, .17);
-  --border-strong: rgba(117, 80, 24, .33);
+  --text-primary: #332812;
+  --text-secondary: #55441d;
+  --text-muted: #624e26;
+  --text-placeholder: #5c491e;
+  --border-subtle: rgba(114, 79, 15, .18);
+  --border-strong: rgba(114, 79, 15, .36);
   --divider-action: var(--border-subtle);
-  --accent-gradient-start: #9a712f;
-  --accent-primary: #805824;
-  --accent-primary-hover: #6a461b;
-  --accent-primary-fg: #fffaf0;
-  --accent-soft: rgba(157, 113, 39, .16);
+  --accent-primary: #71510d;
+  --accent-gradient-start: #ffe783;
+  --accent-fill: #f7c745;
+  --accent-fill-hover: #ffda62;
+  --accent-primary-fg: #322407;
+  --accent-soft: rgba(156, 105, 14, .17);
 }
 
 [data-theme="dark"] {
-  --window-top: rgba(57, 43, 28, .98);
-  --window-bottom: rgba(26, 21, 17, .98);
-  --panel-top: #3a2c1e;
-  --panel-solid: #211a14;
-  --overlay-scrim: rgba(19, 13, 8, .34);
-  --surface-window-border: rgba(247, 204, 127, .19);
-  --surface-window-outer-border: rgba(201, 155, 78, .28);
-  --surface-card: rgba(54, 43, 32, .86);
-  --surface-card-hover: #463626;
-  --surface-input: #2b2119;
-  --surface-pill: rgba(222, 172, 88, .12);
-  --surface-pill-hover: rgba(222, 172, 88, .21);
-  --surface-tab-track: rgba(16, 10, 6, .40);
-  --text-primary: #f5ead7;
-  --text-secondary: #e1ccb0;
-  --text-muted: #c3aa89;
-  --text-placeholder: #b69d7d;
-  --border-subtle: rgba(211, 170, 99, .19);
-  --border-strong: rgba(211, 170, 99, .33);
+  --window-top: rgba(107, 87, 30, .98);
+  --window-bottom: rgba(57, 45, 21, .98);
+  --panel-top: #64501e;
+  --panel-solid: #3d3016;
+  --overlay-scrim: rgba(25, 19, 6, .34);
+  --surface-window-border: rgba(255, 223, 132, .32);
+  --surface-window-outer-border: rgba(234, 188, 81, .39);
+  --surface-card: rgba(82, 68, 32, .93);
+  --surface-card-hover: #695522;
+  --surface-input: #493a1b;
+  --surface-pill: rgba(255, 218, 110, .07);
+  --surface-pill-hover: rgba(255, 218, 110, .10);
+  --surface-tab-track: rgba(33, 24, 8, .46);
+  --text-primary: #fff5d8;
+  --text-secondary: #fae9b8;
+  --text-muted: #f8e5b0;
+  --text-placeholder: #f0dda5;
+  --border-subtle: rgba(244, 204, 109, .23);
+  --border-strong: rgba(244, 204, 109, .43);
   --divider-action: var(--border-subtle);
-  --accent-gradient-start: #e8c386;
-  --accent-primary: #c99a55;
-  --accent-primary-hover: #dfb570;
-  --accent-primary-fg: #291b10;
-  --accent-soft: rgba(214, 173, 99, .18);
+  --accent-primary: #ffe391;
+  --accent-gradient-start: #ffe485;
+  --accent-fill: #f5c844;
+  --accent-fill-hover: #ffdb65;
+  --accent-primary-fg: #322407;
+  --accent-soft: rgba(255, 215, 105, .11);
 }
 
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
@@ -181,6 +183,10 @@ button:disabled { cursor: default; opacity: .65; }
 .compact-restore svg:last-child { margin-left: auto; }
 
 .tab-btn.is-active, .filter-pill.is-active, .btn-primary {
-  background: linear-gradient(145deg, var(--accent-gradient-start), var(--accent-primary));
+  background: linear-gradient(145deg, var(--accent-gradient-start), var(--accent-fill));
 }
-.btn-primary:hover { background: linear-gradient(145deg, var(--accent-gradient-start), var(--accent-primary-hover)); }
+.btn-primary:hover { background: linear-gradient(145deg, var(--accent-gradient-start), var(--accent-fill-hover)); }
+:is(.tab-btn.is-active, .filter-pill.is-active, .btn-primary):focus-visible { outline-color: var(--accent-primary-fg); }
+
+.todo-checkbox:checked { background: var(--accent-fill); border-color: var(--accent-primary); }
+.todo-checkbox:checked::after { color: var(--accent-primary-fg); }
