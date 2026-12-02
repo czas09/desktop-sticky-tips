@@ -39,6 +39,7 @@ fn validate(data: &Value) -> Result<(), String> {
         && ["todos", "prompts", "bookmarks"]
             .iter()
             .all(|name| data.get(name).is_some_and(Value::is_array))
+        && data.get("commands").is_none_or(Value::is_array)
         && data.get("settings").is_some_and(Value::is_object)
     {
         Ok(())
@@ -152,6 +153,21 @@ mod tests {
             .unwrap()
             .data
             .is_none());
+    }
+
+    #[test]
+    fn command_lists_round_trip_and_legacy_files_stay_readable() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(DATA_FILE);
+        let legacy = json!({"version": 1, "todos": [{"id": "todo-1"}], "prompts": [{"id": "prompt-1"}], "bookmarks": [], "settings": {"theme": "dark"}});
+        write_json(&path, &legacy).unwrap();
+        let mut upgraded = snapshot(directory.path().into()).unwrap().data.unwrap();
+        assert_eq!(upgraded, legacy);
+        upgraded["commands"] = json!([{"id": "command-1", "content": "git status\n  git log -1"}]);
+        write_json(&path, &upgraded).unwrap();
+        assert_eq!(snapshot(directory.path().into()).unwrap().data, Some(upgraded.clone()));
+        upgraded["commands"] = json!("invalid");
+        assert!(validate(&upgraded).is_err());
     }
 
     #[test]

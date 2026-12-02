@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { Check, ExternalLink, GripVertical, Pencil, Pin, Plus, Search, Trash2 } from 'lucide-vue-next'
-import { defaultGroups, moveItem, unique, type BookmarkItem, type PromptItem } from './model'
+import { copyPanelNames, defaultGroups, moveItem, unique, type BookmarkItem, type CopyPanelKind, type SnippetItem } from './model'
 import { scrollFilters, useSorting } from './sorting'
 
-type Item = PromptItem | BookmarkItem
-const props = defineProps<{ kind: 'prompt' | 'bookmark', items: Item[], copied: Set<string> }>()
+type Item = SnippetItem | BookmarkItem
+const props = defineProps<{ kind: CopyPanelKind, items: Item[], copied: Set<string> }>()
 const emit = defineEmits<{ create: [], edit: [item: Item], remove: [item: Item], open: [item: BookmarkItem], copy: [item: Item, shift: boolean] }>()
 const isBookmark = computed(() => props.kind === 'bookmark')
+const isCommand = computed(() => props.kind === 'command')
+const itemName = computed(() => copyPanelNames[props.kind])
 const input = ref<HTMLInputElement | null>(null)
 const list = ref<HTMLElement | null>(null)
 const search = ref('')
 const group = ref('')
 const sort = ref('manual')
 const failedIcons = ref(new Set<string>())
-const groups = computed(() => unique([...(isBookmark.value ? [] : defaultGroups), ...props.items.map(item => item.category).filter(Boolean)]))
+const groups = computed(() => unique([...(props.kind === 'prompt' ? defaultGroups : []), ...props.items.map(item => item.category).filter(Boolean)]))
 const visible = computed(() => {
   const query = search.value.trim().toLowerCase()
   return props.items.filter(item => (!group.value || item.category === group.value)
@@ -55,10 +57,10 @@ defineExpose({ focusSearch })
 </script>
 
 <template>
-  <section class="pane" :aria-label="isBookmark ? '网址收藏夹' : '提示词片段'">
+  <section class="pane" :aria-label="isBookmark ? '网址收藏夹' : isCommand ? '常用指令' : '提示词片段'">
     <div class="widget-toolbar">
       <div class="input-row">
-        <label class="input-box"><Search :size="14"/><input ref="input" v-model="search" :aria-label="isBookmark ? '搜索网址' : '搜索提示词'" :placeholder="isBookmark ? '搜索收藏网址…' : '搜索标题或正文…'"></label>
+        <label class="input-box"><Search :size="14"/><input ref="input" v-model="search" :aria-label="`搜索${itemName}`" :placeholder="isBookmark ? '搜索收藏网址…' : isCommand ? '搜索名称或指令内容…' : '搜索标题或正文…'"></label>
         <button class="btn-primary new-btn" @click="emit('create')"><Plus :size="14"/>新建</button>
       </div>
       <div class="filter-row">
@@ -81,10 +83,10 @@ defineExpose({ focusSearch })
               <div class="bookmark-body">
                 <div class="copy-card-head">
                   <div class="copy-card-title-wrap"><Pin v-if="item.pinned" :size="12" class="pin-mark" aria-label="置顶"/><span class="copy-card-title">{{ item.title }}</span></div>
-                  <span class="copied-badge" role="status"><Check :size="12"/>{{ isBookmark ? '已复制网址' : '已复制' }}</span>
+                  <span class="copied-badge" role="status"><Check :size="12"/>{{ isBookmark ? '已复制网址' : isCommand ? '已复制指令' : '已复制' }}</span>
                 </div>
                 <p v-if="'url' in item" class="bookmark-url" :title="item.url">{{ item.url }}</p>
-                <p v-else class="prompt-preview">{{ item.content }}</p>
+                <p v-else class="prompt-preview" :class="{ 'command-text': isCommand }">{{ item.content }}</p>
                 <div class="copy-meta"><span v-if="item.category" class="tag-chip">{{ item.category }}</span><span v-if="'useCount' in item && item.useCount" class="usage">已用 {{ item.useCount }} 次</span></div>
               </div>
             </div>
@@ -97,8 +99,8 @@ defineExpose({ focusSearch })
           </div>
         </article>
       </div>
-      <p v-if="!visible.length" class="empty-state">{{ search || group ? '没有符合条件的条目' : (isBookmark ? '暂无网址，点击「新建」添加' : '暂无提示词，点击「新建」添加') }}</p>
+      <p v-if="!visible.length" class="empty-state">{{ search || group ? '没有符合条件的条目' : `暂无${itemName}，点击「新建」添加` }}</p>
     </div>
-    <Teleport to="body"><div v-if="tip" class="prompt-tooltip" role="tooltip" @mouseenter="keepTip" @mouseleave="leaveTip" :class="{ above: tip.above }" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">{{ tip.content }}</div></Teleport>
+    <Teleport to="body"><div v-if="tip" class="prompt-tooltip" :class="{ 'command-text': isCommand, above: tip.above }" role="tooltip" @mouseenter="keepTip" @mouseleave="leaveTip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">{{ tip.content }}</div></Teleport>
   </section>
 </template>

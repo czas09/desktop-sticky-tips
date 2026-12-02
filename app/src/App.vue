@@ -4,11 +4,11 @@ import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search,
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow } from './native'
-import { defaultGroups, fillVariables, initialData, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type Panel, type PromptItem } from './model'
+import { copyPanelNames, defaultGroups, fillVariables, initialData, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
-type Item = PromptItem | BookmarkItem
-type Editor = { kind: 'prompt' | 'bookmark', id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
-const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }]
+type Item = SnippetItem | BookmarkItem
+type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
+const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }]
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const wide = ref(innerWidth >= 720)
@@ -16,6 +16,7 @@ const compact = ref(innerHeight < 100)
 const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
 const promptPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const bookmarkPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
+const commandPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const ready = ref(false)
 const loadError = ref('')
 const saveError = ref('')
@@ -27,7 +28,7 @@ const dialogError = ref('')
 const copied = ref(new Set<string>())
 const copyTimers = new Map<string, number>()
 const iconAttempts = new Map<string, string>()
-const fill = ref<{ item: PromptItem, keys: string[], values: Record<string, string> } | null>(null)
+const fill = ref<{ item: SnippetItem, keys: string[], values: Record<string, string> } | null>(null)
 const toast = ref<{ text: string, undo?: () => void } | null>(null)
 let toastTimer: number | undefined
 let hideTimer: number | undefined
@@ -35,7 +36,7 @@ let quitListener: (() => void) | undefined
 let quitting = false
 let writeQueue = Promise.resolve()
 const night = matchMedia('(prefers-color-scheme: dark)')
-const other = ref<'prompt' | 'bookmark'>('prompt')
+const other = ref<CopyPanelKind>('prompt')
 const rightPanel = computed(() => active.value === 'todo' ? other.value : active.value)
 const effectiveTheme = computed(() => settings.value?.theme ?? data.value.settings.theme)
 const effectiveOpacity = computed(() => settings.value?.opacity ?? data.value.settings.opacity)
@@ -122,12 +123,13 @@ function switchPanel(panel: Panel) {
   opacityPopover.value = false
 }
 function focusSearch() {
-  const panel = active.value === 'todo' ? todoPanel.value : active.value === 'prompt' ? promptPanel.value : bookmarkPanel.value
+  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel }[active.value].value
   panel?.focusSearch()
 }
 function tabKeys(event: KeyboardEvent) {
   const index = panels.findIndex(panel => panel.id === active.value)
-  const next = ({ ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2 })[event.key]
+  const count = panels.length
+  const next = ({ ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 })[event.key]
   if (next == null) return
   event.preventDefault()
   switchPanel(panels[next].id)
@@ -148,14 +150,19 @@ function clearCompleted() {
   data.value.todos = data.value.todos.filter(item => !item.completed)
   showToast(`已清空 ${completed.length} 项已完成待办`, () => data.value.todos.push(...completed))
 }
-function remove(item: Item) {
-  if ('url' in item) data.value.bookmarks = data.value.bookmarks.filter(entry => entry.id !== item.id)
-  else data.value.prompts = data.value.prompts.filter(entry => entry.id !== item.id)
-  showToast(`已删除「${item.title}」`, () => { if ('url' in item) data.value.bookmarks.push(item); else data.value.prompts.push(item) })
+function removeFrom<T extends Item>(items: T[], item: T) {
+  const index = items.findIndex(entry => entry.id === item.id)
+  if (index < 0) return
+  items.splice(index, 1)
+  showToast(`已删除「${item.title}」`, () => items.splice(index, 0, item))
 }
-async function copy(item: Item, shift: boolean) {
+function remove(item: Item, kind: CopyPanelKind) {
+  if ('url' in item) removeFrom(data.value.bookmarks, item)
+  else removeFrom(kind === 'command' ? data.value.commands : data.value.prompts, item)
+}
+async function copy(item: Item, shift: boolean, kind: CopyPanelKind) {
   if ('url' in item) { await performCopy(item, item.url); return }
-  const keys = shift ? variables(item.content) : []
+  const keys = kind === 'prompt' && shift ? variables(item.content) : []
   if (!keys.length) { await performCopy(item, item.content); return }
   dialogError.value = ''
   fill.value = { item, keys, values: Object.create(null) }
@@ -206,19 +213,28 @@ async function create(kind: Editor['kind']) {
   } catch { /* 剪贴板为空、无权限或站点不响应时保留手动录入。 */ }
   finally { form.lookup = false }
 }
-const categoryOptions = computed(() => editor.value?.kind === 'prompt' ? unique([...defaultGroups, ...data.value.prompts.map(item => item.category)]) : unique(data.value.bookmarks.map(item => item.category)))
+const categoryOptions = computed(() => {
+  const kind = editor.value?.kind
+  const items = kind === 'prompt' ? data.value.prompts : kind === 'command' ? data.value.commands : data.value.bookmarks
+  const defaults = kind === 'prompt' ? defaultGroups : []
+  return unique([...defaults, ...items.map(item => item.category).filter(Boolean)])
+})
 function submitEditor() {
   const form = editor.value
   if (!form) return
   const title = form.title.trim()
   if (!title) { dialogError.value = '请填写名称'; return }
   const fields = { title, category: form.category.trim(), pinned: form.pinned, updatedAt: Date.now() }
-  if (form.kind === 'prompt') {
-    if (!form.content.trim()) { dialogError.value = '请填写提示词正文'; return }
-    const existing = data.value.prompts.find(item => item.id === form.id)
+  if (form.kind !== 'bookmark') {
+    if (!form.content.trim()) {
+      dialogError.value = form.kind === 'command' ? '请填写指令内容' : '请填写提示词正文'
+      return
+    }
+    const items = form.kind === 'command' ? data.value.commands : data.value.prompts
+    const existing = items.find(item => item.id === form.id)
     const entry = { ...fields, content: form.content }
     if (existing) Object.assign(existing, entry)
-    else data.value.prompts.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(data.value.prompts), useCount: 0 })
+    else items.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(items), useCount: 0 })
   } else {
     const url = form.url.trim()
     if (!webUrl(url)) { dialogError.value = '请输入完整的 http:// 或 https:// 网址'; return }
@@ -331,8 +347,9 @@ async function toggleCompact() {
       </div>
       <div v-if="ready" class="workspace" :class="{ split: wide }">
         <TodoPanel v-show="wide || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
-        <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove" @copy="copy" />
-        <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove" @copy="copy" @open="openUrl" />
+        <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove($event, 'prompt')" @copy="(item, shift) => copy(item, shift, 'prompt')" />
+        <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
+        <CopyPanel v-show="wide ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
@@ -341,18 +358,18 @@ async function toggleCompact() {
 
       <footer class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span></template>
       </footer>
     </div>
 
     <Transition name="toast"><div v-if="toast" class="undo-toast" role="status"><Check v-if="toast.undo" :size="14"/><span>{{ toast.text }}</span><button v-if="toast.undo" class="link-btn" @click="undoToast">撤销</button><button class="icon-btn" aria-label="关闭消息" @click="toast = null"><X :size="14"/></button></div></Transition>
 
     <div v-if="editor" class="overlay" @click.self="editor = null" @keydown.esc.stop="editor = null">
-      <form class="drawer" role="dialog" aria-modal="true" :aria-label="editor.kind === 'prompt' ? '提示词编辑' : '网址编辑'" @submit.prevent="submitEditor">
-        <header class="drawer-header"><h2>{{ editor.id ? '编辑' : '新建' }}{{ editor.kind === 'prompt' ? '提示词' : '网址' }}</h2><button type="button" class="icon-btn" aria-label="关闭编辑" @click="editor = null"><X :size="17"/></button></header>
+      <form class="drawer" role="dialog" aria-modal="true" :aria-label="`${copyPanelNames[editor.kind]}编辑`" @submit.prevent="submitEditor">
+        <header class="drawer-header"><h2>{{ editor.id ? '编辑' : '新建' }}{{ copyPanelNames[editor.kind] }}</h2><button type="button" class="icon-btn" aria-label="关闭编辑" @click="editor = null"><X :size="17"/></button></header>
         <div class="drawer-body">
           <label class="field">{{ editor.kind === 'prompt' ? '标题' : '名称' }}<input v-model="editor.title" v-focus maxlength="120" required :placeholder="editor.lookup ? '正在尝试读取网页标题…' : '输入名称'"></label>
-          <label v-if="editor.kind === 'prompt'" class="field">正文<textarea v-model="editor.content" rows="5" maxlength="30000" required placeholder="使用 {{变量}} 为可快速替换的文本留空"></textarea></label>
+          <label v-if="editor.kind !== 'bookmark'" class="field">{{ editor.kind === 'command' ? '指令内容' : '正文' }}<textarea v-model="editor.content" :class="{ 'command-text': editor.kind === 'command' }" rows="5" maxlength="30000" required :placeholder="editor.kind === 'command' ? '输入指令，支持多行' : '使用 {{变量}} 为可快速替换的文本留空'"></textarea></label>
           <label v-else class="field">网址<input v-model="editor.url" type="url" required placeholder="https://example.com" @input="editor.faviconUrl = undefined"></label>
           <label class="field">分组<input v-model="editor.category" list="category-list" maxlength="30" placeholder="输入或选择分组"><datalist id="category-list"><option v-for="group in categoryOptions" :key="group" :value="group" /></datalist></label>
           <template v-if="editor.kind === 'bookmark'">

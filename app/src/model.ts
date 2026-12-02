@@ -1,5 +1,7 @@
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
-export type Panel = 'todo' | 'prompt' | 'bookmark'
+export type Panel = 'todo' | 'prompt' | 'bookmark' | 'command'
+export type CopyPanelKind = Exclude<Panel, 'todo'>
+export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
 export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
   id: string
@@ -12,7 +14,7 @@ export interface TodoItem {
   createdAt: number
   updatedAt: number
 }
-export interface PromptItem {
+export interface SnippetItem {
   id: string
   title: string
   content: string
@@ -47,7 +49,8 @@ export interface AppSettings {
 export interface AppData {
   version: 1
   todos: TodoItem[]
-  prompts: PromptItem[]
+  prompts: SnippetItem[]
+  commands: SnippetItem[]
   bookmarks: BookmarkItem[]
   settings: AppSettings
 }
@@ -115,6 +118,7 @@ export function initialData(directory = ''): AppData {
       ['代码走查', '代码', '请检查以下代码，优先指出可复现的缺陷、边界条件和回归风险。按影响从高到低列出问题，并说明触发条件。\n\n{{代码}}'],
       ['中英互译', '翻译', '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}'],
     ].map(([title, category, content], order) => ({ id: crypto.randomUUID(), title, category, content, pinned: order === 0, order, useCount: 0, updatedAt: now })),
+    commands: [],
     bookmarks: [
       ['Microsoft Learn', 'https://learn.microsoft.com/zh-cn/', '文档', 'MS', '#0f6cbd'],
       ['MDN Web 文档', 'https://developer.mozilla.org/zh-CN/', '开发', 'MDN', '#374785'],

@@ -10,9 +10,15 @@ const previewKey = 'sticky-tips-preview'
 export type Snapshot = { dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
 
-export const load = (): Promise<Snapshot> => desktop
-  ? invoke('load_data')
-  : Promise.resolve({ dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
+type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands'> & { commands?: AppData['commands'] }) | null }
+
+function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
+  return { dataDir, data: data ? { ...data, commands: data.commands ?? [] } : null }
+}
+
+export const load = async (): Promise<Snapshot> => normalizeSnapshot(desktop
+  ? await invoke<StoredSnapshot>('load_data')
+  : { dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
 export const save = async (data: AppData) => {
   if (desktop) await invoke('save_data', { data })
   else localStorage.setItem(previewKey, JSON.stringify(data))
@@ -37,7 +43,8 @@ export async function clipboardWrite(text: string) {
   }
 }
 export const chooseDirectory = () => desktop ? open({ directory: true, multiple: false, title: '选择小贴士数据目录' }) : Promise.resolve(null)
-export const changeDirectory = (directory: string, data: AppData): Promise<Snapshot> => invoke('change_data_directory', { directory, data })
+export const changeDirectory = async (directory: string, data: AppData): Promise<Snapshot> =>
+  normalizeSnapshot(await invoke<StoredSnapshot>('change_data_directory', { directory, data }))
 export const pageMetadata = (url: string, includeTitle: boolean): Promise<PageMetadata> => desktop
   ? invoke('page_metadata', { url, includeTitle }) : Promise.resolve({ title: null, faviconUrl: null })
 export const openBookmark = async (url: string) => {
