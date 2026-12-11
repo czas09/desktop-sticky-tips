@@ -1,19 +1,21 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { readText, writeHtml, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { AppData, AppSettings } from './model'
+
+import { defaultSymbolGroups } from './symbols'
 
 const desktop = isTauri()
 const previewKey = 'sticky-tips-preview'
 export type Snapshot = { dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
 
-type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands'> & { commands?: AppData['commands'] }) | null }
+type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands' | 'symbolGroups'> & Partial<Pick<AppData, 'commands' | 'symbolGroups'>>) | null }
 
 function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
-  return { dataDir, data: data ? { ...data, commands: data.commands ?? [] } : null }
+  return { dataDir, data: data ? { ...data, commands: data.commands ?? [], symbolGroups: data.symbolGroups ?? defaultSymbolGroups() } : null }
 }
 
 export const load = async (): Promise<Snapshot> => normalizeSnapshot(desktop
@@ -35,8 +37,20 @@ export const showWindow = () => invoke('show_window')
 export const hide = () => desktop ? invoke('hide_window') : Promise.resolve()
 export const dragWindow = () => desktop ? getCurrentWindow().startDragging() : Promise.resolve()
 export const clipboardRead = () => desktop ? readText() : navigator.clipboard.readText()
-export async function clipboardWrite(text: string) {
-  const write = () => desktop ? writeText(text) : navigator.clipboard.writeText(text)
+export async function clipboardWrite(text: string, starColor?: string) {
+  const write = async () => {
+    if (starColor && /^#[0-9a-f]{6}$/i.test(starColor)) {
+      const html = `<span style="color: ${starColor}">★</span>`
+      if (desktop) return writeHtml(html, text)
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+        return navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+          'text/html': new Blob([html], { type: 'text/html' }),
+        })])
+      }
+    }
+    return desktop ? writeText(text) : navigator.clipboard.writeText(text)
+  }
   try { await write() } catch {
     await new Promise(resolve => setTimeout(resolve, 50))
     await write()

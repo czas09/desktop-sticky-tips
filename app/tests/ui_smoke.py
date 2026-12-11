@@ -1,5 +1,6 @@
 """Exercise the production UI in an isolated Chromium profile (start npm run dev first)."""
 import os
+import re
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -54,6 +55,56 @@ def smoke(page):
     prompt.get_by_role('textbox', name='搜索提示词').fill('边界条件')
     expect(prompt.locator('.copy-card')).to_have_count(1)
 
+    symbols_tab = page.get_by_role('tab', name='字符', exact=True)
+    symbols_tab.click()
+    symbols = page.get_by_role('region', name='字符复制')
+    keys = symbols.get_by_role('button', name=re.compile('^复制 '))
+    values = '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ 🤔 T t Y y ★ ☆ ⭐ 🌟 🔴★ 🟠★ 🟡★ 🟢★ 🔵★ 🟣★ 🟤★'.split()
+    expect(keys).to_have_count(len(values))
+    for key, value in zip(keys.all(), values):
+        expect(key).to_have_text('★' if len(value) > 1 and value.endswith('★') else value)
+        key.click()
+        expect(key.get_by_label('已复制')).to_be_visible()
+        assert page.evaluate('navigator.clipboard.readText()') == value
+    rich = page.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
+    assert '★' in rich and ('#94613d' in rich or '148, 97, 61' in rich), rich
+    symbols.get_by_role('button', name='管理字符').click()
+    symbols.get_by_role('button', name='新建分组').click()
+    symbols.get_by_label('分组名称').fill('测试组')
+    symbols.get_by_role('button', name='创建分组').click()
+    symbols.get_by_label('字符内容').fill('👩🏽‍💻')
+    symbols.get_by_label('字符名称').fill('开发者')
+    symbols.get_by_role('button', name='添加字符').click()
+    symbols.get_by_label('字符内容').fill('👩🏽‍💻')
+    symbols.get_by_role('button', name='添加字符').click()
+    expect(symbols.get_by_role('alert')).to_have_text('这个分组已有该字符')
+    symbols.get_by_role('button', name='重命名').click()
+    symbols.get_by_label('分组名称').fill('自用')
+    symbols.get_by_role('button', name='保存名称').click()
+    page.reload()
+    symbols_tab.click()
+    expect(symbols.get_by_role('heading', name='自用')).to_be_visible()
+    symbols.get_by_role('button', name='复制 开发者').click()
+    expect(symbols.get_by_role('button', name='复制 开发者').get_by_label('已复制')).to_be_visible()
+    assert page.evaluate('navigator.clipboard.readText()') == '👩🏽‍💻'
+    symbols.get_by_role('button', name='管理字符').click()
+    symbols.get_by_label('当前分组').select_option(label='自用')
+    symbols.get_by_role('button', name='删除 开发者').click()
+    expect(symbols.get_by_role('button', name='删除 开发者')).to_have_count(0)
+    symbols.get_by_role('button', name='删除分组').click()
+    symbols.get_by_role('button', name='取消').click()
+    expect(symbols.get_by_label('当前分组').locator('option:checked')).to_have_text('自用')
+    symbols.get_by_role('button', name='删除分组').click()
+    symbols.get_by_role('button', name='确认删除').click()
+    symbols.get_by_role('button', name='完成管理').click()
+    expect(symbols.get_by_role('heading', name='自用')).to_have_count(0)
+    page.set_viewport_size({'width': 720, 'height': 570})
+    expect(tags).to_be_visible()
+    expect(symbols).to_be_visible()
+    page.set_viewport_size({'width': 360, 'height': 570})
+    expect(tags).to_be_hidden()
+    expect(symbols_tab).to_be_in_viewport()
+
     page.get_by_role('tab', name='网址').click()
     bookmark = page.get_by_role('region', name='网址收藏夹')
     page.evaluate('navigator.clipboard.writeText("https://example.com/?a=1#test")')
@@ -87,8 +138,20 @@ def smoke(page):
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.get_by_role('tab', name='网址').click()
     expect(bookmark.get_by_text('试用网址', exact=True)).to_be_visible()
+    # An intentionally empty library survives reload. Older files without the field get presets.
+    def replace_groups(js):
+        page.evaluate("""() => { const k = 'sticky-tips-preview'; const data = JSON.parse(localStorage[k]);
+            """ + js + "; localStorage[k] = JSON.stringify(data) }")
+        page.reload()
+        symbols_tab.click()
+    replace_groups('data.symbolGroups = []')
+    expect(keys).to_have_count(0)
+    replace_groups('delete data.symbolGroups')
+    expect(keys).to_have_count(len(values))
+    page.get_by_role('tab', name='网址').click()
+    expect(bookmark.get_by_text('试用网址', exact=True)).to_be_visible()
     assert not errors, errors
-    print('PASS: todo, snippets, bookmark, clipboard, action isolation, dual pane, theme and reload')
+    print('PASS: todo, snippets, bookmark, symbols, clipboard, action isolation, dual pane, theme and reload')
 
 
 if __name__ == '__main__':

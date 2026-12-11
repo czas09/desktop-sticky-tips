@@ -34,12 +34,23 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+fn valid_symbol_groups(value: &Value) -> bool {
+    value.as_array().is_some_and(|groups| groups.iter().all(|group| {
+        group["id"].is_string() && group["title"].is_string()
+            && group["entries"].as_array().is_some_and(|entries| entries.iter().all(|entry| {
+                entry["value"].is_string() && entry["label"].is_string()
+                    && entry.get("starColor").is_none_or(Value::is_string)
+            }))
+    }))
+}
+
 fn validate(data: &Value) -> Result<(), String> {
     if data.get("version").and_then(Value::as_u64) == Some(1)
         && ["todos", "prompts", "bookmarks"]
             .iter()
             .all(|name| data.get(name).is_some_and(Value::is_array))
         && data.get("commands").is_none_or(Value::is_array)
+        && data.get("symbolGroups").is_none_or(valid_symbol_groups)
         && data.get("settings").is_some_and(Value::is_object)
     {
         Ok(())
@@ -168,6 +179,20 @@ mod tests {
         assert_eq!(snapshot(directory.path().into()).unwrap().data, Some(upgraded.clone()));
         upgraded["commands"] = json!("invalid");
         assert!(validate(&upgraded).is_err());
+    }
+
+    #[test]
+    fn symbol_groups_round_trip_and_reject_damaged_entries() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(DATA_FILE);
+        let mut data = json!({"version":1,"todos":[],"prompts":[],"bookmarks":[],"settings":{},
+            "symbolGroups":[{"id":"my-stars","title":"收藏","entries":[{"value":"🔴★","label":"红星","starColor":"#d63c3c"}]}]});
+        write_json(&path, &data).unwrap();
+        assert_eq!(snapshot(directory.path().into()).unwrap().data, Some(data.clone()));
+        data["symbolGroups"][0]["entries"] = json!("invalid");
+        assert!(validate(&data).is_err());
+        data["symbolGroups"] = json!([]);
+        assert!(validate(&data).is_ok());
     }
 
     #[test]

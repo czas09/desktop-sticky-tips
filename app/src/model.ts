@@ -1,6 +1,8 @@
+import { defaultSymbolGroups, type SymbolGroup } from './symbols'
+
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
-export type Panel = 'todo' | 'prompt' | 'bookmark' | 'command'
-export type CopyPanelKind = Exclude<Panel, 'todo'>
+export type CopyPanelKind = 'prompt' | 'bookmark' | 'command'
+export type Panel = 'todo' | CopyPanelKind | 'symbols'
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
 export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
@@ -51,6 +53,7 @@ export interface AppData {
   todos: TodoItem[]
   prompts: SnippetItem[]
   commands: SnippetItem[]
+  symbolGroups: SymbolGroup[]
   bookmarks: BookmarkItem[]
   settings: AppSettings
 }
@@ -119,6 +122,7 @@ export function initialData(directory = ''): AppData {
       ['中英互译', '翻译', '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}'],
     ].map(([title, category, content], order) => ({ id: crypto.randomUUID(), title, category, content, pinned: order === 0, order, useCount: 0, updatedAt: now })),
     commands: [],
+    symbolGroups: defaultSymbolGroups(),
     bookmarks: [
       ['Microsoft Learn', 'https://learn.microsoft.com/zh-cn/', '文档', 'MS', '#0f6cbd'],
       ['MDN Web 文档', 'https://developer.mozilla.org/zh-CN/', '开发', 'MDN', '#374785'],
