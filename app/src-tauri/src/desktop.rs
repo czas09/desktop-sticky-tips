@@ -169,8 +169,8 @@ fn place_at_right(window: &WebviewWindow) -> tauri::Result<()> {
     let size = window.outer_size()?;
     let gap = (16.0 * monitor.scale_factor()).round() as i32;
     let x = work.position.x + (work.size.width as i32 - size.width as i32 - gap).max(0);
-    let y = work.position.y + (work.size.height as i32 - size.height as i32).clamp(0, 2 * gap);
-    window.set_position(PhysicalPosition::new(x, y))
+    window.set_size(tauri::PhysicalSize::new(size.width, work.size.height))?;
+    window.set_position(PhysicalPosition::new(x, work.position.y))
 }
 
 fn register_shortcut(
@@ -562,8 +562,10 @@ mod native {
         };
         let threshold = pixels(hwnd, SNAP_DIP);
         let cursor = cursor_pos().filter(|&point| contains(work, point));
+        let fills_height = bounds.bottom - bounds.top >= work.bottom - work.top;
         let edge = EDGE_ORDER
             .into_iter()
+            .filter(|edge| !fills_height || matches!(edge, Edge::Left | Edge::Right))
             .map(|edge| (edge, edge_distance(bounds, work, cursor, edge)))
             .filter(|&(_, distance)| distance <= threshold)
             .min_by_key(|&(_, distance)| distance)
