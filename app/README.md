@@ -9,6 +9,8 @@
 - 深色外观使用暖黑与暗金渐变，浅色外观使用浅金色。首次启动默认选择深色。若该组合键被占用，程序会尝试备用组合键，实际组合键见底栏，可在设置里修改。也可以从 Windows 系统托盘显示窗口或退出程序。
 - 启用贴边自动隐藏时，将顶栏拖到屏幕边缘并释放鼠标，窗口会留下一条窄边。鼠标移入窄边呼出，移开后收起。
 - 待办支持回车录入与 `#标签`、双击编辑、快捷换色和完成后撤销。复制类卡片点击正文区即可复制，旁边的按钮用于管理条目。按住 `Shift` 点击含 `{{变量}}` 的提示词可填词后复制。
+- 「启动」页签用图标卡片列出本机开发项目。点击卡片会在独立命令行窗口中启动服务，端口就绪后用默认浏览器打开网页；服务已在运行时只打开网页。项目清单（含图标路径）定义在 `src-tauri/src/launcher.rs` 的 `PROJECTS`，图标文件放在 `public/launch/`，新增项目只需追加一项。
+- 「提醒」页签用来设置每日或一次性的定时提醒，类似手机闹钟。每条提醒包含名称、触发时刻、重复星期和一个开关；列表底部显示下一次触��的时间。到点时程序会弹出 Windows 系统通知，即使小窗已隐藏到托盘也会照常提醒，通知上带「稍后提醒」和「知道了」两个按钮。标题栏的铃铛按钮会立刻发一条测试通知，用来确认系统通知通道是否可用。提醒数据保存在本地 JSON 中，旧版本的数据文件没有提醒字段时会自动按空列表处理。
 - 新建网址时可从剪贴板预填完整的 HTTP(S) 链接。应用尝试从公开站点读取标题和图标。内网、无响应或图标格式不支持的站点使用彩色首字徽章，收藏和浏览器打开功能仍可使用。
 
 ## 安装和登录自启动
@@ -33,7 +35,7 @@ npm run desktop -- build --no-bundle
 
 可执行文件位于 `src-tauri/target/release/desktop-sticky-tips.exe`。执行 `npm run desktop -- build --bundles nsis` 可生成 Windows x64 安装包，产物位于 `src-tauri/target/release/bundle/nsis/`。
 
-运行 `npm run dev` 后，可以用安装了 Playwright 的 Python 环境执行 `python tests/ui_smoke.py`。脚本使用隔离的 Edge 测试配置，验证录入、撤销、复制、变量替换、热区隔离、双栏阈值、主题及重载。运行 Rust 检查前执行 `npm run build`，然后在 `src-tauri` 执行 `cargo test --release --locked --features custom-protocol`。
+运行 `npm run dev` 后，可以用安装了 Playwright 的 Python 环境执行 `python tests/ui_smoke.py`；本机 Python 版本较低时，也可以用 Node 执行 `node tests/ui_smoke.mjs`（需要 `npm install --no-save playwright-core`）。两个脚本覆盖的用例一致。脚本使用隔离的 Edge 测试配置，验证录入、撤销、复制、变量替换、热区隔离、双栏阈值、主题及重载。运行 Rust 检查前执行 `npm run build`，然后在 `src-tauri` 执行 `cargo test --release --locked --features custom-protocol`。
 
 ## 验证记录
 
