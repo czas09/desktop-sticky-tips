@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { ChevronDown, ChevronRight, GripVertical, Pencil, Plus, SlidersHorizontal, Tags } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, GripVertical, Pencil, Plus, SlidersHorizontal, Tags, X } from 'lucide-vue-next'
 import { colors, moveItem, orderAfter, parseTodo, unique, type PriorityColor, type TodoItem } from './model'
 import { scrollFilters, useSorting } from './sorting'
 
@@ -65,10 +65,12 @@ function color(item: TodoItem, value: PriorityColor) {
   item.color = value
   item.updatedAt = Date.now()
 }
-function setTags(name: string) {
+function toggleFilter(name: string) {
+  tag.value = tag.value === name ? '' : name
+}
+function setTags(name: string, target = picker.value) {
   name = name.trim().replace(/^[#＃]+/u, '')
   if (!name) return
-  const target = picker.value
   const selected = target?.tags ?? presetTags.value
   const next = selected.includes(name) ? selected.filter(value => value !== name) : [...selected, name]
   if (target) { target.tags = next; target.updatedAt = Date.now() } else presetTags.value = next
@@ -105,13 +107,13 @@ defineExpose({ focusSearch })
           <button v-for="choice in colors" :key="choice.label" class="color-dot" :class="{ selected: presetColor === choice.value }" :data-color="choice.value || 'none'" :title="choice.label" :aria-label="choice.label" :aria-pressed="presetColor === choice.value" @click="presetColor = choice.value" />
         </div></div>
         <form class="tag-entry" @submit.prevent="setTags(tagQuery)"><input v-model="tagQuery" placeholder="搜索或新建预设标签" maxlength="30" aria-label="搜索或新建预设标签"><button class="link-btn">添加</button></form>
-        <div class="tag-choices"><button v-for="name in options" :key="name" class="filter-pill" :class="{ 'is-active': presetTags.includes(name) }" @click="setTags(name)">#{{ name }}</button></div>
+        <div class="tag-choices"><button v-for="name in options" :key="name" class="filter-pill" :class="{ 'is-active': presetTags.includes(name) }" :aria-pressed="presetTags.includes(name)" @click="setTags(name)">#{{ name }}{{ presetTags.includes(name) ? ' ×' : '' }}</button></div>
       </div>
       <label v-if="showSearch" class="input-box search-line"><input ref="queryInput" v-model="search" placeholder="搜索待办或标签…" aria-label="搜索待办" @keydown.esc="showSearch = false; search = ''; entry?.focus()"></label>
       <div class="filter-row">
         <div class="filter-pills" aria-label="待办标签筛选" @wheel="scrollFilters">
           <button class="filter-pill" :class="{ 'is-active': !tag }" @click="tag = ''">全部</button>
-          <button v-for="name in tags" :key="name" class="filter-pill" :class="{ 'is-active': tag === name }" @click="tag = name">#{{ name }}</button>
+          <button v-for="name in tags" :key="name" class="filter-pill" :class="{ 'is-active': tag === name }" @click="toggleFilter(name)">#{{ name }}</button>
         </div>
         <select v-model="sort" class="sort-trigger" aria-label="待办排序"><option value="manual">手动排序</option><option value="priority">颜色优先级</option><option value="created">创建时间</option></select>
       </div>
@@ -126,7 +128,10 @@ defineExpose({ focusSearch })
               <input v-if="editing === item.id" v-model="editValue" class="inline-edit" maxlength="300" aria-label="编辑待办" @keydown.enter="!$event.isComposing && finishEdit(item, true)" @keydown.esc="finishEdit(item, false)" @blur="finishEdit(item, true)">
               <div v-else class="todo-title" tabindex="0" title="双击编辑" @dblclick="startEdit(item, $event)" @keydown.enter="startEdit(item, $event)">{{ item.title }}</div>
               <div v-if="item.tags.length" class="todo-meta">
-                <button v-for="name in item.tags" :key="name" class="tag-chip" @click="tag = name">#{{ name }}</button>
+                <span v-for="name in item.tags" :key="name" class="tag-chip">
+                  <button title="切换标签筛选" @click="toggleFilter(name)">#{{ name }}</button>
+                  <button :aria-label="`移除标签 ${name}`" title="移除标签" @click="setTags(name, item)"><X :size="12" /></button>
+                </span>
               </div>
             </div>
           </div>
@@ -154,7 +159,12 @@ defineExpose({ focusSearch })
             <div class="todo-content">
               <input v-if="editing === item.id" v-model="editValue" class="inline-edit" maxlength="300" aria-label="编辑待办" @keydown.enter="!$event.isComposing && finishEdit(item, true)" @keydown.esc="finishEdit(item, false)" @blur="finishEdit(item, true)">
               <div v-else class="todo-title" tabindex="0" title="双击编辑" @dblclick="startEdit(item, $event)" @keydown.enter="startEdit(item, $event)">{{ item.title }}</div>
-              <div v-if="item.tags.length" class="todo-meta"><span v-for="name in item.tags" :key="name" class="tag-chip">#{{ name }}</span></div>
+              <div v-if="item.tags.length" class="todo-meta">
+                <span v-for="name in item.tags" :key="name" class="tag-chip">
+                  <button title="切换标签筛选" @click="toggleFilter(name)">#{{ name }}</button>
+                  <button :aria-label="`移除标签 ${name}`" title="移除标签" @click="setTags(name, item)"><X :size="12" /></button>
+                </span>
+              </div>
             </div>
           </div>
           <div class="todo-hover-tools">
@@ -171,8 +181,25 @@ defineExpose({ focusSearch })
       <section class="drawer tag-drawer" role="dialog" aria-modal="true" aria-label="编辑待办标签">
         <header class="drawer-header"><h2>编辑标签</h2><button class="link-btn" @click="picker = null">完成</button></header>
         <form class="tag-entry" @submit.prevent="setTags(tagQuery)"><input v-model="tagQuery" placeholder="搜索或新建标签" aria-label="搜索或新建标签" maxlength="30" v-focus><button class="link-btn">添加</button></form>
-        <div class="tag-choices"><button v-for="name in options" :key="name" class="filter-pill" :class="{ 'is-active': picker.tags.includes(name) }" @click="setTags(name)">#{{ name }}</button></div>
+        <div class="tag-choices"><button v-for="name in options" :key="name" class="filter-pill" :class="{ 'is-active': picker.tags.includes(name) }" :aria-pressed="picker.tags.includes(name)" @click="setTags(name)">#{{ name }}{{ picker.tags.includes(name) ? ' ×' : '' }}</button></div>
       </section>
     </div>
   </section>
 </template>
+
+<style scoped>
+.tag-chip { padding-right: 3px; }
+.tag-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.tag-chip button:hover { color: var(--accent-primary); }
+</style>
