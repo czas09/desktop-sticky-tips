@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronRight, Copy, GitBranch, GitCommitHorizontal, WrapText } from 'lucide-vue-next'
 import type { Commit, Snapshot } from './gitGraph'
@@ -41,12 +41,15 @@ const minus = all.reduce((n,f) => n + f.minus,0)
 const active = shallowRef<FileChange>()
 const patch = ref('')
 const pending = ref(false)
-const wrap = ref(false)
+const wrap = ref(true)
 let request = 0
-async function toggle(file: FileChange) {
+async function toggle(file: FileChange, event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
   const id = ++request
-  if (active.value === file) { active.value = undefined; return }
-  active.value = file
+  active.value = active.value === file ? undefined : file
+  // Keep the clicked file visible when a long patch collapses above it.
+  void nextTick(() => button.scrollIntoView({ block: 'nearest' }))
+  if (!active.value) return
   patch.value = ''
   pending.value = true
   try {
@@ -105,7 +108,7 @@ const lines = computed(() => {
       <h4>{{ groupNames[group.key] }} <span>{{ group.files.length }}</span></h4>
       <div class="files">
         <article v-for="f in group.files" :key="f.path">
-          <button class="file" :title="f.path" :disabled="f.status === '?' || f.binary" :aria-expanded="active === f" @click="toggle(f)">
+          <button class="file" :title="f.path" :disabled="f.status === '?' || f.binary" :aria-expanded="active === f" @click="toggle(f, $event)">
             <b :class="['badge',f.status === '?' ? 'unknown' : f.status]" :title="labels[f.status]">{{ f.status }}</b>
             <span class="path">{{ f.name.replaceAll("_", "_\u200b") }}<small v-if="f.dir">{{ f.dir }}</small></span>
             <small v-if="f.status === '?'">仅名称</small>
@@ -135,7 +138,11 @@ const lines = computed(() => {
 <style scoped>
 .detail { --green:#14734b;--red:#b32f3d;--blue:#316799;overflow:auto;padding:1px 4px 14px 0;flex:1;min-height:0 }
 [data-theme=dark] .detail { --green:#7adca9;--red:#ff959d;--blue:#92caff;--text-muted:#aeafb9;color:#ececf0 }
-header,.files { background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:13px;overflow:hidden }
+.detail::-webkit-scrollbar { width:4px }
+.detail::-webkit-scrollbar-button { display:none }
+.detail::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--text-muted) 32%,transparent);border-radius:4px }
+.detail::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb,var(--text-muted) 68%,transparent) }
+header,.files { background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:13px;overflow:clip }
 header { padding:12px;display:grid;gap:9px }
 .meta,.stats,button,h4 { display:flex;align-items:center;gap:7px }
 .meta,small,h4,p,.tools { color:var(--text-muted);font-size:11px }
@@ -150,7 +157,12 @@ h4 span { font-size:11px;padding:1px 6px }
 article+article { border-top:1px solid var(--border-subtle) }
 .file { width:100%;text-align:left;padding:10px;min-height:44px }
 .file:disabled { cursor:default }
-button:enabled:hover,button[aria-expanded=true],button[aria-pressed=true] { background:var(--surface-pill-hover) }
+button:enabled:hover,button[aria-pressed=true] { background:var(--surface-pill-hover) }
+.file[aria-expanded=true] {
+  position:sticky;top:0;z-index:1;
+  background:linear-gradient(var(--surface-pill-hover),var(--surface-pill-hover)),var(--panel-solid);
+  box-shadow:0 1px var(--border-subtle)
+}
 .badge { color:var(--blue);background:color-mix(in srgb,currentColor 13%,transparent);font:600 11px/21px Consolas,monospace;width:21px;text-align:center;border-radius:6px }
 .path { flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere;text-wrap:balance }
 .path small { display:block;margin-top:2px;font-weight:400;opacity:.8 }
@@ -160,7 +172,8 @@ button:enabled:hover,button[aria-expanded=true],button[aria-pressed=true] { back
 .file .plus,.file .minus { font:600 12px Consolas,monospace }
 .open { transform:rotate(90deg) }
 .tools { display:flex;justify-content:flex-end;padding:4px 8px }
-.diff { overflow:auto;max-height:45vh;user-select:text;font:12px/1.65 Consolas,monospace;background:var(--panel-solid);tab-size:2 }
+.diff { user-select:text;font:12px/1.65 Consolas,monospace;background:var(--panel-solid);tab-size:2 }
+.diff:not(.wrap) { overflow-x:auto;overflow-y:hidden }
 .code { width:max-content;min-width:100% }
 .code>div { display:flex }
 .code .plus,.code .minus { background:color-mix(in srgb,currentColor 10%,transparent) }
