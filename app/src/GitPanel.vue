@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, watch, onUnmounted, ref, shallowRef } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { ArrowLeft, FolderPlus, GitBranch, RefreshCw, Settings, X } from 'lucide-vue-next'
@@ -8,6 +8,7 @@ import { clipboardWrite, desktopMode } from './native'
 import { layout, type Commit, type Snapshot } from './gitGraph'
 import type { AppData } from './model'
 
+const props = defineProps<{ visible: boolean }>()
 const config = defineModel<AppData['git']>()
 const emit = defineEmits<{ notify: [message: string] }>()
 const current = computed(() => config.value?.current ?? '')
@@ -91,17 +92,30 @@ function refresh(path = current.value, limit = count) {
     const data = await invoke<Snapshot>('git_read', { path, count: limit, revision: null })
     if (!alive) return
     const root = paths.value.find(p => p.toLowerCase() === data.root.toLowerCase()) ?? data.root
-    if (root !== current.value) {
+    const switching = root !== current.value
+    if (switching) {
       config.value = { paths: [...new Set([...paths.value, root])], current: root }
       query.value = ''
       offset.value = 0
-      jump(0)
+      selected.value = undefined
       view.value = 'graph'
+    } else if (view.value === 'detail' && selected.value) {
+      const revision = selected.value.id
+      summary.value = await invoke<Record<string, string>>('git_read', { path, count: limit, revision })
+      selected.value = data.commits.find(c => c.id === revision) ?? selected.value
     }
+    // Keep the same commit and intra-row offset when newer commits arrive.
+    if (!switching && list.value?.clientHeight) offset.value = list.value.scrollTop
+    const index = Math.floor(offset.value / 52)
+    const anchor = index > 0 ? rows.value[index]?.commit.id : undefined
     repo.value = data
     count = limit
+    if (anchor) {
+      const next = rows.value.findIndex(r => r.commit.id === anchor)
+      if (next >= 0) offset.value += (next - index) * 52
+    }
     await nextTick()
-    offset.value = list.value?.scrollTop ?? 0
+    restoreScroll()
   })
 }
 async function add() {
@@ -120,6 +134,7 @@ function remove(path: string) {
   if (changed) {
     repo.value = undefined
     query.value = ''
+    offset.value = 0
     count = 200
     if (rest.length) void refresh(rest[0])
   }
@@ -136,12 +151,24 @@ async function copy(text: string) {
   try { await clipboardWrite(text); emit('notify', '已复制') }
   catch { emit('notify', '复制失败') }
 }
-onMounted(() => {
-  if (desktopMode) void refresh()
+function restoreScroll() {
+  if (!list.value?.clientHeight) return
+  list.value.scrollTop = offset.value
+  offset.value = list.value.scrollTop
+}
+watch([() => props.visible, view], restoreScroll, { flush: 'post' })
+let initialized = false
+watch(() => props.visible, visible => {
+  clearInterval(timer)
+  if (!visible || !desktopMode) return
+  if (!initialized) {
+    initialized = true
+    void refresh()
+  }
   timer = window.setInterval(() => {
-    if (desktopMode && document.hasFocus() && !document.hidden && view.value === 'graph' && !error.value && offset.value < 52 && !query.value) void refresh()
+    if (!document.hidden && view.value !== 'settings') void refresh()
   }, 30000)
-})
+}, { immediate: true })
 onUnmounted(() => { alive = false; clearInterval(timer) })
 </script>
 
@@ -152,15 +179,15 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <select :value="current" :disabled="busy" aria-label="切换仓库" :title="current" @change="switchRepo">
           <option v-for="p in paths" :key="p" :value="p">{{ paths.filter(q => name(q) === name(p)).length > 1 ? p : name(p) }}</option>
         </select>
-        <button title="刷新本地记录" :disabled="busy" @click="refresh()"><RefreshCw :size="15"/></button>
         <button title="仓库设置" :disabled="busy" @click="view = 'settings'; error = ''"><Settings :size="16"/></button>
       </template>
       <template v-else>
         <button v-if="current" title="返回泳道图" :disabled="busy" @click="view = 'graph'; error = ''; if (!repo) refresh()"><ArrowLeft :size="16"/></button>
         <strong>{{ view === 'settings' ? '仓库设置' : view === 'trees' ? '工作树' : view === 'refs' ? '分支与标签' : selected?.id === working ? '本地更改' : '提交详情' }}</strong>
       </template>
+      <button v-if="current && view !== 'settings'" title="刷新本地记录" :disabled="busy" @click="refresh()"><RefreshCw :size="15"/></button>
     </div>
-    <div v-if="error || (busy && (view !== 'graph' || !repo))" role="status">{{ error || '正在读取本地仓库…' }}</div>
+    <div v-if="error || (busy && (!repo || (view === 'detail' && !summary)))" role="status">{{ error || '正在读取本地仓库…' }}</div>
     <div v-if="view === 'settings'" class="scroll">
       <p>选择本地项目目录，添加后即可切换浏览。移除仅取消收藏，保留磁盘文件。</p>
       <button class="add" :disabled="busy" @click="add"><FolderPlus :size="16"/> 添加仓库</button>
@@ -197,7 +224,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <button v-if="query" @click="findNext">{{ matches.length }} 项 ↓</button>
         <button v-else @click="locateHead">HEAD</button>
       </div>
-      <div ref="list" class="scroll" @scroll="offset = ($event.target as HTMLElement).scrollTop">
+      <div ref="list" class="scroll" @scroll="list?.clientHeight && (offset = list.scrollTop)">
         <p v-if="!rows.length">仓库暂无提交或更改</p>
         <div :style="{ height: rows.length * 52 + 'px' }">
           <div :style="{ transform: 'translateY(' + start * 52 + 'px)' }">

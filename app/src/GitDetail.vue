@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronRight, Copy, GitBranch, GitCommitHorizontal, WrapText } from 'lucide-vue-next'
 import type { Commit, Snapshot } from './gitGraph'
@@ -7,7 +7,7 @@ import type { Commit, Snapshot } from './gitGraph'
 const props = defineProps<{ repo: Snapshot, commit: Commit, summary: Record<string,string> }>()
 defineEmits<{ copy: [text: string] }>()
 const local = props.commit.id === 'working'
-const message = props.summary.commit?.split('\0', 1)[0].trim()
+const message = computed(() => props.summary.commit?.split('\0', 1)[0].trim())
 const labels: Record<string,string> = { A:'新增', D:'删除', M:'修改', T:'类型变化', U:'冲突', '?':'未跟踪' }
 const groupNames: Record<string,string> = { staged:'已暂存', unstaged:'工作区', commit:'变更文件', other:'未跟踪' }
 function item(path: string, status: string, group: string) {
@@ -33,24 +33,33 @@ function filesFor(group: string) {
   }
   return [...files.values()]
 }
-const groups = (local ? ['staged','unstaged','other'] : ['commit']).map(key => ({key,files:filesFor(key)})).filter(g => g.files.length)
-const all = groups.flatMap(g => g.files)
-const total = new Set(all.map(f => f.path)).size
-const plus = all.reduce((n,f) => n + f.plus,0)
-const minus = all.reduce((n,f) => n + f.minus,0)
-const active = shallowRef<FileChange>()
+const groups = computed(() => (local ? ['staged','unstaged','other'] : ['commit'])
+  .map(key => ({key,files:filesFor(key)})).filter(g => g.files.length))
+const all = computed(() => groups.value.flatMap(g => g.files))
+const total = computed(() => new Set(all.value.map(f => f.path)).size)
+const plus = computed(() => all.value.reduce((n,f) => n + f.plus,0))
+const minus = computed(() => all.value.reduce((n,f) => n + f.minus,0))
+const expanded = shallowRef<FileChange>()
+const active = computed(() => all.value.find(f => f.group === expanded.value?.group &&
+  f.path === expanded.value?.path && !f.binary && f.status !== '?'))
 const patch = ref('')
 const pending = ref(false)
 const wrap = ref(true)
 let request = 0
-async function toggle(file: FileChange, event: MouseEvent) {
+function toggle(file: FileChange, event: MouseEvent) {
   const button = event.currentTarget as HTMLButtonElement
-  const id = ++request
-  active.value = active.value === file ? undefined : file
+  expanded.value = active.value === file ? undefined : file
   // Keep the clicked file visible when a long patch collapses above it.
   void nextTick(() => button.scrollIntoView({ block: 'nearest' }))
-  if (!active.value) return
-  patch.value = ''
+}
+watch(active, async (file, previous) => {
+  const id = ++request
+  if (!file) {
+    expanded.value = undefined
+    pending.value = false
+    return
+  }
+  if (file.path !== previous?.path || file.group !== previous.group) patch.value = ''
   pending.value = true
   try {
     const text = await invoke<string>('git_read', { path:props.repo.root,count:1,revision:props.commit.id,file:file.path,staged:file.group === 'staged' })
@@ -60,7 +69,7 @@ async function toggle(file: FileChange, event: MouseEvent) {
   } finally {
     if (id === request) pending.value = false
   }
-}
+})
 const lines = computed(() => {
   let old = 0, next = 0, inHunk = false
   const rows = []

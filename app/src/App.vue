@@ -412,7 +412,7 @@ async function toggleCompact() {
         <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
         <CopyPanel v-show="wide ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
         <LaunchPanel v-show="wide ? rightPanel === 'launch' : active === 'launch'" />
-        <GitPanel :key="'git:' + data.settings.dataDir" v-if="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
+        <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="wide ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
         <SymbolPanel v-show="wide ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor)" />
       </div>
