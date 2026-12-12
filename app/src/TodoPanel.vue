@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { ChevronDown, ChevronRight, GripVertical, Plus, SlidersHorizontal, Tags } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, GripVertical, Pencil, Plus, SlidersHorizontal, Tags } from 'lucide-vue-next'
 import { colors, moveItem, orderAfter, parseTodo, unique, type PriorityColor, type TodoItem } from './model'
 import { scrollFilters, useSorting } from './sorting'
 
@@ -78,7 +78,7 @@ function setTags(name: string) {
 function startEdit(item: TodoItem, event: Event) {
   editing.value = item.id
   editValue.value = item.title
-  const content = (event.currentTarget as HTMLElement).parentElement
+  const content = (event.currentTarget as HTMLElement).closest('.todo-card')
   void nextTick(() => content?.querySelector<HTMLInputElement>('input.inline-edit')?.select())
 }
 function finishEdit(item: TodoItem, commit: boolean) {
@@ -133,6 +133,7 @@ defineExpose({ focusSearch })
           <div class="todo-hover-tools">
             <div class="todo-tool-row">
               <span v-if="sort === 'manual'" class="drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
+              <button class="tool-icon" title="编辑待办" aria-label="编辑待办" @click="startEdit(item, $event)"><Pencil :size="13" /></button>
               <button class="tool-icon add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="13" /></button>
             </div>
             <div class="color-dots">
@@ -158,6 +159,7 @@ defineExpose({ focusSearch })
           </div>
           <div class="todo-hover-tools">
             <div class="todo-tool-row">
+              <button class="tool-icon" title="编辑待办" aria-label="编辑待办" @click="startEdit(item, $event)"><Pencil :size="13" /></button>
               <button class="tool-icon add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="13" /></button>
             </div>
           </div>
