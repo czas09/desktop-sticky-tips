@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="paper" x2=".42" y2="1">
+      <stop stop-color="#fff49a"/>
+      <stop offset=".52" stop-color="#ffda48"/>
+      <stop offset="1" stop-color="#ffab21"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".8" y2=".9">
+      <stop stop-color="#ffef92"/>
+      <stop offset="1" stop-color="#ff7631"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-6 128 128)">
+    <path fill="url(#paper)" d="M67 18H189Q238 18 238 67V160Q238 170 231 177L177 231Q170 238 160 238H67Q18 238 18 189V67Q18 18 67 18Z"/>
+    <path fill="#e77a13" d="M237 166L166 237Q158 238 148 238Q160 229 160 203V198Q160 159 201 163Q226 166 237 166Z"/>
+    <path fill="url(#fold)" d="M238 160Q238 170 231 177L177 231Q170 238 160 238Q170 231 170 207V202Q170 170 202 170H207Q231 170 238 160Z"/>
+    <path fill="none" stroke="#29243d" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" d="M72 119L106 153L181 84"/>
+  </g>
+</svg>
