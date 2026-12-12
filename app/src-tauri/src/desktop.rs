@@ -603,8 +603,10 @@ mod native {
         };
         let threshold = pixels(hwnd, SNAP_DIP);
         let cursor = cursor_pos().filter(|&point| contains(work, point));
+        let fills_height = bounds.bottom - bounds.top >= work.bottom - work.top;
         let edge = EDGE_ORDER
             .into_iter()
+            .filter(|edge| !fills_height || matches!(edge, Edge::Left | Edge::Right))
             .map(|edge| (edge, edge_distance(bounds, work, cursor, edge)))
             .filter(|&(_, distance)| distance <= threshold)
             .min_by_key(|&(_, distance)| distance)

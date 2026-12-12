@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
+import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
 import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, syncReminders, testReminderNotification } from './native'
@@ -10,7 +11,7 @@ import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminder
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
-const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }]
+const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }]
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const wide = ref(innerWidth >= 720)
@@ -39,7 +40,7 @@ let quitListener: (() => void) | undefined
 let quitting = false
 let writeQueue = Promise.resolve()
 const night = matchMedia('(prefers-color-scheme: dark)')
-const other = ref<CopyPanelKind>('prompt')
+const other = ref<Exclude<Panel, 'todo'>>('prompt')
 const rightPanel = computed(() => active.value === 'todo' ? other.value : active.value)
 const effectiveTheme = computed(() => settings.value?.theme ?? data.value.settings.theme)
 const effectiveOpacity = computed(() => settings.value?.opacity ?? data.value.settings.opacity)
@@ -64,6 +65,10 @@ function enqueueSave() {
 watch(data, () => {
   if (ready.value && !busySettings.value) void enqueueSave()
 }, { deep: true })
+watch(() => data.value.reminders, () => {
+  if (ready.value) void pushReminders()
+}, { deep: true })
+
 /** 把提醒列表同步给 Rust 调度器，并刷新「下一个提醒」的展示。 */
 async function pushReminders() {
   try {
@@ -154,7 +159,7 @@ function switchPanel(panel: Panel) {
   opacityPopover.value = false
 }
 function focusSearch() {
-  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, launch: null, reminder: null }[active.value]?.value
+  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, symbols: null, launch: null, reminder: null }[active.value]?.value
   panel?.focusSearch()
 }
 function tabKeys(event: KeyboardEvent) {
@@ -192,19 +197,20 @@ function remove(item: Item, kind: CopyPanelKind) {
   else removeFrom(kind === 'command' ? data.value.commands : data.value.prompts, item)
 }
 async function copy(item: Item, shift: boolean, kind: CopyPanelKind) {
-  if ('url' in item) { await performCopy(item, item.url); return }
+  if ('url' in item) { await performCopy(item.url, item); return }
   const keys = kind === 'prompt' && shift ? variables(item.content) : []
-  if (!keys.length) { await performCopy(item, item.content); return }
+  if (!keys.length) { await performCopy(item.content, item); return }
   dialogError.value = ''
   fill.value = { item, keys, values: Object.create(null) }
 }
-async function performCopy(item: Item, text: string) {
-  try { await clipboardWrite(text) }
+async function performCopy(text: string, item?: Item, starColor?: string) {
+  try { await clipboardWrite(text, starColor) }
   catch { showToast('剪贴板暂不可用，请再试一次'); return false }
-  if ('useCount' in item) item.useCount++
-  copied.value.add(item.id)
-  window.clearTimeout(copyTimers.get(item.id))
-  copyTimers.set(item.id, window.setTimeout(() => { copied.value.delete(item.id); copyTimers.delete(item.id) }, 1400))
+  if (item && 'useCount' in item) item.useCount++
+  const key = item?.id ?? text
+  copied.value.add(key)
+  window.clearTimeout(copyTimers.get(key))
+  copyTimers.set(key, window.setTimeout(() => { copied.value.delete(key); copyTimers.delete(key) }, 1400))
   if (data.value.settings.autoHideAfterCopy) {
     window.clearTimeout(hideTimer)
     hideTimer = window.setTimeout(() => { if (!editor.value && !settings.value && !fill.value) hideWindow() }, 180)
@@ -213,7 +219,7 @@ async function performCopy(item: Item, text: string) {
 }
 async function submitFill() {
   const form = fill.value
-  if (form && await performCopy(form.item, fillVariables(form.item.content, form.values))) fill.value = null
+  if (form && await performCopy(fillVariables(form.item.content, form.values), form.item)) fill.value = null
   else dialogError.value = '复制失败，请重试'
 }
 async function openUrl(item: BookmarkItem) {
@@ -364,7 +370,7 @@ async function toggleCompact() {
         </nav>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
-          <button class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
+          <button v-if="active !== 'symbols'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
           <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
           <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
           <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
@@ -383,6 +389,7 @@ async function toggleCompact() {
         <CopyPanel v-show="wide ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
         <LaunchPanel v-show="wide ? rightPanel === 'launch' : active === 'launch'" />
         <ReminderPanel v-show="wide ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
+        <SymbolPanel v-show="wide ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor)" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
@@ -391,7 +398,7 @@ async function toggleCompact() {
 
       <footer class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span></template>
       </footer>
     </div>
 

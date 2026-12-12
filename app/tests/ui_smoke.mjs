@@ -17,7 +17,7 @@ async function main() {
     errors.push('console: ' + m.text() + ' @ ' + url)
   })
 
-  await page.goto('http://127.0.0.1:1420/')
+  await page.goto(process.env.STICKY_TIPS_TEST_URL || 'http://127.0.0.1:1420/')
   await page.waitForTimeout(600)
 
   const count = async sel => page.locator(sel).count()
