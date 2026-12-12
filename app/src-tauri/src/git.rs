@@ -18,6 +18,7 @@ fn git(path: &str, args: &[&str]) -> Result<String, String> {
     let mut child = cmd
         .args([
             "--no-pager",
+            "--literal-pathspecs",
             "--no-optional-locks",
             "--no-lazy-fetch",
             "-c",
@@ -131,48 +132,61 @@ fn snapshot(path: &str, count: usize) -> Result<Value, String> {
     )
 }
 
-fn read(path: String, count: usize, revision: Option<String>) -> Result<Value, String> {
+fn read(
+    path: String,
+    count: usize,
+    revision: Option<String>,
+    file: Option<String>,
+    staged: bool,
+) -> Result<Value, String> {
     let Some(id) = revision else {
         return snapshot(&path, count.clamp(1, 5000));
     };
-    let options = [
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--no-renames",
-        "--ignore-submodules=dirty",
-    ];
-    if id == "working" {
-        let staged = git(&path, &[&["diff", "--cached"][..], &options].concat())?;
-        let unstaged = git(&path, &[&["diff"][..], &options].concat())?;
-        return Ok(json!(format!("已暂存\n{staged}\n未暂存\n{unstaged}")));
-    }
-    if !matches!(id.len(), 40 | 64) || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if id != "working"
+        && (!matches!(id.len(), 40 | 64) || !id.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
         return Err("提交编号无效".into());
     }
-    let files = git(
-        &path,
-        &[
-            &[
+    let query = |cached: bool| {
+        let mut args = if id == "working" {
+            if cached {
+                vec!["diff", "--cached"]
+            } else {
+                vec!["diff"]
+            }
+        } else {
+            vec![
                 "show",
-                "--format=%B",
                 "--first-parent",
-                "--name-status",
+                if file.is_some() {
+                    "--format="
+                } else {
+                    "--format=%B"
+                },
                 &id,
-            ][..],
-            &options,
-        ]
-        .concat(),
-    )?;
-    let patch = git(
-        &path,
-        &[
-            &["show", "--format=", "--first-parent", "-p", &id][..],
-            &options,
-        ]
-        .concat(),
-    )?;
-    Ok(json!(format!("{files}\n{patch}")))
+            ]
+        };
+        args.extend([
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--ignore-submodules=dirty",
+        ]);
+        if let Some(name) = file.as_deref() {
+            args.extend(["-p", "--", name]);
+        } else {
+            args.extend(["--raw", "--numstat", "-z", "--"]);
+        }
+        git(&path, &args)
+    };
+    if file.is_some() {
+        return query(staged).map(Value::String);
+    }
+    if id == "working" {
+        return Ok(json!({"staged":query(true)?,"unstaged":query(false)?}));
+    }
+    Ok(json!({"commit":query(false)?}))
 }
 
 #[tauri::command]
@@ -180,10 +194,14 @@ pub async fn git_read(
     path: String,
     count: usize,
     revision: Option<String>,
+    file: Option<String>,
+    staged: Option<bool>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || read(path, count, revision))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        read(path, count, revision, file, staged.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[cfg(test)]
 mod tests {
@@ -236,11 +254,21 @@ mod tests {
             (data["head"].as_str().unwrap(), "+first"),
             ("working", "+second"),
         ] {
-            assert!(read(path.into(), 1, Some(revision.into()))
+            assert!(read(path.into(), 1, Some(revision.into()), None, false)
                 .unwrap()
-                .as_str()
-                .unwrap()
-                .contains(expected));
+                .to_string()
+                .contains("中文.txt"));
+            assert!(read(
+                path.into(),
+                1,
+                Some(revision.into()),
+                Some("中文.txt".into()),
+                false
+            )
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains(expected));
         }
     }
 }

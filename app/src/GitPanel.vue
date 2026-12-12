@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { ArrowLeft, Copy, FolderPlus, GitBranch, RefreshCw, Settings, X } from 'lucide-vue-next'
+import { ArrowLeft, FolderPlus, GitBranch, RefreshCw, Settings, X } from 'lucide-vue-next'
+import GitDetail from './GitDetail.vue'
 import { clipboardWrite, desktopMode } from './native'
 import { layout, type Commit, type Snapshot } from './gitGraph'
 import type { AppData } from './model'
@@ -17,7 +18,7 @@ const repo = shallowRef<Snapshot>()
 const busy = ref(false)
 const error = ref('')
 const selected = ref<Commit>()
-const patch = ref('')
+const summary = shallowRef<Record<string, string>>()
 const query = ref('')
 const list = ref<HTMLElement>()
 const offset = ref(0)
@@ -127,8 +128,8 @@ function detail(commit: Commit) {
   void run(async () => {
     selected.value = commit
     view.value = 'detail'
-    patch.value = ''
-    patch.value = await invoke<string>('git_read', { path: current.value, count, revision: commit.id })
+    summary.value = undefined
+    summary.value = await invoke<Record<string, string>>('git_read', { path: current.value, count, revision: commit.id })
   })
 }
 async function copy(text: string) {
@@ -182,19 +183,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <small>{{ t.path }}</small><button @click="copy(t.path)">复制路径</button>
       </div>
     </div>
-    <div v-if="view === 'detail' && selected" class="scroll">
-      <template v-if="selected.id !== working">
-        <button title="复制完整 SHA" @click="copy(selected.id)"><Copy :size="13"/> {{ selected.id.slice(0, 10) }}</button>
-        {{ selected.author }} · {{ selected.date }}
-        <small>{{ selected.refs }}</small>
-        <small v-if="selected.parents.length > 1">合并提交，以下与第一父提交比较</small>
-      </template>
-      <template v-else><small>左列为暂存区，右列为工作区。? 为未跟踪项，仅列出名称。</small>
-        <pre>{{ repo?.changes.join('\n') }}</pre>
-      </template>
-      <pre v-if="patch.length > 100000">{{ patch }}</pre>
-      <pre v-else><span v-for="(line, i) in patch.split('\n')" :key="i" :class="{ plus: line.startsWith('+'), minus: line.startsWith('-') }">{{ line + '\n' }}</span></pre>
-    </div>
+    <GitDetail v-if="view === 'detail' && selected && repo && summary" :commit="selected" :repo="repo" :summary="summary" @copy="copy" />
     <div v-show="view === 'graph' && repo" class="graph">
       <div class="bar summary">
         <button class="grow reference" title="分支与标签" @click="view = 'refs'">
@@ -253,14 +242,10 @@ button.reference { display:flex;text-align:left }
 .summary button,.card button,.row { background:transparent;border:none }
 .row { width:100%;height:52px;padding:0 5px;text-align:left;gap:4px }
 .row:hover,.hit,.card button:hover { background:var(--surface-pill) }
-svg { flex:none;max-width:42% }
+svg { flex:none }
+.row svg { max-width:42% }
 small,.cut { display:block }
 small { color:var(--text-muted);margin-top:3px;font-size:11px }
 .cut { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 small b { background:var(--accent-soft);padding:0 4px;border-radius:4px }
-pre { padding:7px;background:var(--surface-card);white-space:pre-wrap;font:12px/1.55 Consolas,monospace;user-select:text }
-.plus { color:#13734b }
-.minus { color:#ad3636 }
-[data-theme=dark] .plus { color:#84dfab }
-[data-theme=dark] .minus { color:#ffa4a4 }
 </style>
