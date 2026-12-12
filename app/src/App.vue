@@ -165,8 +165,18 @@ function focusSearch() {
   panel?.focusSearch()
 }
 function panelShortcut(event: KeyboardEvent) {
-  if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.defaultPrevented || event.isComposing) return
-  if (!ready.value || compact.value || !/^Digit[1-9]$/.test(event.code) || document.querySelector('.overlay, [role="dialog"]')) return
+  if (event.ctrlKey || event.shiftKey || event.metaKey || event.defaultPrevented || event.isComposing) return
+  if (!ready.value || compact.value) return
+  if (!event.altKey) {
+    const target = event.target
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
+    const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+    const onTabs = target instanceof Element && target.closest('[role="tablist"]')
+    if (!arrow && !(onTabs && (event.key === 'Home' || event.key === 'End'))) return
+    if (!document.querySelector('.overlay')) tabKeys(event)
+    return
+  }
+  if (!/^Digit[1-9]$/.test(event.code) || document.querySelector('.overlay')) return
   const panel = panels[Number(event.code.slice(-1)) - 1]
   if (!panel) return
   event.preventDefault()
@@ -378,7 +388,7 @@ async function toggleCompact() {
     </header>
     <div v-show="!compact" class="full-window">
       <header class="widget-header" @mousedown="startWindowDrag">
-        <nav class="tab-group" role="tablist" aria-label="小贴士功能" @keydown="tabKeys">
+        <nav class="tab-group" role="tablist" aria-label="小贴士功能">
           <button v-for="(panel, index) in panels" :title="`${panel.title} (Alt+${index + 1})`" :aria-keyshortcuts="`Alt+${index + 1}`" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
         </nav>
         <span class="drag-space" title="拖动窗口"></span>

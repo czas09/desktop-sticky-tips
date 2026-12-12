@@ -27,6 +27,16 @@ async function main() {
   }
 
   const selectedTab = page.getByRole('tab', { selected: true })
+  await page.keyboard.press('ArrowLeft')
+  if (await selectedTab.innerText() !== '提醒') throw new Error('未聚焦页签时左键未循环')
+  await page.locator('.widget-footer').click()
+  await page.keyboard.press('ArrowRight')
+  if (await selectedTab.innerText() !== '待办') throw new Error('未聚焦页签时右键未循环')
+  const todoInput = page.getByLabel('添加待办', { exact: true })
+  await todoInput.fill('abc')
+  await todoInput.press('ArrowLeft')
+  if (await selectedTab.innerText() !== '待办' || await todoInput.evaluate(el => el.selectionStart) !== 2) throw new Error('方向键干扰输入')
+  await todoInput.fill('')
   await page.keyboard.down('Alt')
   for (const [index, title] of ['待办', '提示词', '网址', '常用指令', '字符', '启动', '提醒'].entries()) {
     await page.keyboard.press(`Digit${index + 1}`)
