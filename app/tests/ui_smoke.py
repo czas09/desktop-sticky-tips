@@ -87,8 +87,46 @@ def smoke(page):
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.get_by_role('tab', name='网址').click()
     expect(bookmark.get_by_text('试用网址', exact=True)).to_be_visible()
+    page.get_by_role('tab', name='启动').click()
+    launch = page.get_by_role('region', name='本地项目启动')
+    expect(launch.get_by_text('一键启动仅在桌面版中可用')).to_be_visible()
+
+    page.get_by_role('tab', name='提醒').click()
+    reminder = page.get_by_role('region', name='每日提醒')
+    expect(reminder.locator('.alarm-time').first).to_be_visible()
+    expect(reminder.get_by_text('晨间拉伸与喝水')).to_be_visible()
+    # 默认带三条提醒
+    expect(reminder.locator('.alarm-card')).to_have_count(3)
+    # 新建一条提醒
+    reminder.get_by_role('button', name='新建').click()
+    expect(page.get_by_role('dialog', name='编辑提醒')).to_be_visible()
+    page.get_by_label('提醒名称').fill('验收提醒')
+    page.get_by_label('触发时间').fill('08:15')
+    # 取消周六周日，只留工作日
+    page.get_by_role('button', name='周六').click()
+    page.get_by_role('button', name='周日').click()
+    page.get_by_role('button', name='保存', exact=True).click()
+    expect(reminder.get_by_text('验收提醒')).to_be_visible()
+    expect(reminder.locator('.alarm-card')).to_have_count(4)
+    # 关闭开关后卡片进入停用态
+    toggle = reminder.get_by_role('checkbox', name='开关提醒 验收提醒')
+    toggle.uncheck()
+    expect(toggle).not_to_be_checked()
+    expect(reminder.locator('.alarm-card.is-off')).to_have_count(1)
+    # 筛选：已关闭
+    reminder.get_by_role('button', name='已关闭', exact=True).click()
+    expect(reminder.locator('.alarm-card')).to_have_count(1)
+    reminder.get_by_role('button', name='全部', exact=True).click()
+    expect(reminder.locator('.alarm-card')).to_have_count(4)
+    # 删除并撤销
+    reminder.get_by_role('button', name='删除 验收提醒').click()
+    expect(reminder.get_by_text('验收提醒')).to_have_count(0)
+    page.get_by_role('button', name='撤销').click()
+    expect(reminder.get_by_text('验收提醒')).to_be_visible()
+    # 提醒页签不提供搜索
+    expect(page.get_by_role('button', name='搜索')).to_be_disabled()
     assert not errors, errors
-    print('PASS: todo, snippets, bookmark, clipboard, action isolation, dual pane, theme and reload')
+    print('PASS: todo, snippets, bookmark, reminder, clipboard, action isolation, dual pane, theme and reload')
 
 
 if __name__ == '__main__':
