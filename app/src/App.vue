@@ -140,6 +140,7 @@ async function initialize() {
 }
 onMounted(() => {
   window.addEventListener('resize', resize)
+  window.addEventListener('keydown', panelShortcut)
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
   void onQuit(() => { void quit() }).then(unlisten => { quitListener = unlisten })
@@ -150,6 +151,7 @@ function flushWhenHidden() { if (document.hidden) void flush() }
 onBeforeUnmount(() => {
   quitListener?.()
   window.removeEventListener('resize', resize)
+  window.removeEventListener('keydown', panelShortcut)
   window.removeEventListener('visibilitychange', flushWhenHidden)
   night.removeEventListener('change', applyTheme)
 })
@@ -162,14 +164,25 @@ function focusSearch() {
   const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, symbols: null, launch: null, reminder: null }[active.value]?.value
   panel?.focusSearch()
 }
+function panelShortcut(event: KeyboardEvent) {
+  if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.defaultPrevented || event.isComposing) return
+  if (!ready.value || compact.value || !/^Digit[1-9]$/.test(event.code) || document.querySelector('.overlay, [role="dialog"]')) return
+  const panel = panels[Number(event.code.slice(-1)) - 1]
+  if (!panel) return
+  event.preventDefault()
+  if (!event.repeat) focusPanel(panel.id)
+}
+function focusPanel(id: Panel) {
+  switchPanel(id)
+  void nextTick(() => document.getElementById(`tab-${id}`)?.focus())
+}
 function tabKeys(event: KeyboardEvent) {
   const index = panels.findIndex(panel => panel.id === active.value)
   const count = panels.length
   const next = ({ ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 })[event.key]
   if (next == null) return
   event.preventDefault()
-  switchPanel(panels[next].id)
-  void nextTick(() => document.getElementById(`tab-${panels[next].id}`)?.focus())
+  focusPanel(panels[next].id)
 }
 function showToast(text: string, undo?: () => void) {
   window.clearTimeout(toastTimer)
@@ -366,7 +379,7 @@ async function toggleCompact() {
     <div v-show="!compact" class="full-window">
       <header class="widget-header" @mousedown="startWindowDrag">
         <nav class="tab-group" role="tablist" aria-label="小贴士功能" @keydown="tabKeys">
-          <button v-for="panel in panels" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
+          <button v-for="(panel, index) in panels" :title="`${panel.title} (Alt+${index + 1})`" :aria-keyshortcuts="`Alt+${index + 1}`" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
         </nav>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
@@ -441,7 +454,7 @@ async function toggleCompact() {
           <label class="setting-line">窗口置顶<input v-model="settings.alwaysOnTop" type="checkbox" class="todo-checkbox"></label>
           <label class="setting-line">贴边自动隐藏<input v-model="settings.dockEdgeHide" type="checkbox" class="todo-checkbox"></label>
           <label class="setting-line">复制后自动隐藏窗口<input v-model="settings.autoHideAfterCopy" type="checkbox" class="todo-checkbox"></label>
-          <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space</small></label>
+          <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space。窗口内按 Alt+1～{{ panels.length }} 按顺序切换页签。</small></label>
           <div class="field">本地数据目录<div class="directory-row"><code :title="settings.dataDir">{{ settings.dataDir || '预览模式' }}</code><button type="button" class="secondary-btn" @click="selectDirectory">选择</button></div><small>目标已有数据时会加载该文件夹中的数据。</small></div>
         </div>
         <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>

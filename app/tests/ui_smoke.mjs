@@ -26,6 +26,16 @@ async function main() {
     if (c !== n) throw new Error(label + ': expected ' + n + ' got ' + c)
   }
 
+  const selectedTab = page.getByRole('tab', { selected: true })
+  await page.keyboard.down('Alt')
+  for (const [index, title] of ['待办', '提示词', '网址', '常用指令', '字符', '启动', '提醒'].entries()) {
+    await page.keyboard.press(`Digit${index + 1}`)
+    if (await selectedTab.innerText() !== title) throw new Error('快捷键未切换到' + title)
+  }
+  await page.keyboard.up('Alt')
+  await page.keyboard.press('ArrowRight')
+  if (await selectedTab.innerText() !== '待办') throw new Error('快捷键切换后方向键未循环')
+
   // ===== 提醒页签 =====
   await page.getByRole('tab', { name: '提醒' }).click()
   const reminder = page.getByRole('region', { name: '每日提醒' })
@@ -44,6 +54,8 @@ async function main() {
   const dialog = page.getByRole('dialog', { name: '编辑提醒' })
   await dialog.waitFor({ state: 'visible' })
   await page.getByLabel('提醒名称').fill('验收提醒')
+  await page.keyboard.press('Alt+Digit1')
+  if (await selectedTab.innerText() !== '提醒') throw new Error('弹窗内误切换页签')
   await page.getByLabel('触发时间').fill('08:15')
   await page.getByRole('button', { name: '周六' }).click()
   await page.getByRole('button', { name: '周日' }).click()
