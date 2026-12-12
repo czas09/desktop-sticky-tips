@@ -132,7 +132,7 @@ defineExpose({ focusSearch })
           </div>
           <div class="todo-hover-tools">
             <div class="todo-tool-row">
-              <span v-if="sort === 'manual'" class="drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
+              <span v-if="sort === 'manual'" class="tool-icon drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
               <button class="tool-icon" title="编辑待办" aria-label="编辑待办" @click="startEdit(item, $event)"><Pencil :size="13" /></button>
               <button class="tool-icon add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="13" /></button>
             </div>
