@@ -1,0 +1,266 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
+import { ArrowLeft, Copy, FolderPlus, GitBranch, RefreshCw, Settings, X } from 'lucide-vue-next'
+import { clipboardWrite, desktopMode } from './native'
+import { layout, type Commit, type Snapshot } from './gitGraph'
+import type { AppData } from './model'
+
+const config = defineModel<AppData['git']>()
+const emit = defineEmits<{ notify: [message: string] }>()
+const current = computed(() => config.value?.current ?? '')
+const paths = computed(() => config.value?.paths ?? [])
+const name = (path: string) => path.split(/[\\/]/).pop() || path
+const view = ref<'refs' | 'settings' | 'graph' | 'trees' | 'detail'>(current.value ? 'graph' : 'settings')
+const repo = shallowRef<Snapshot>()
+const busy = ref(false)
+const error = ref('')
+const selected = ref<Commit>()
+const patch = ref('')
+const query = ref('')
+const list = ref<HTMLElement>()
+const offset = ref(0)
+let count = 200
+let timer: number
+let alive = true
+const working = 'working'
+const rows = computed(() => {
+  const r = repo.value
+  if (!r) return []
+  const commits = [...r.commits]
+  if (r.changes.length) commits.unshift({
+    id: working, parents: r.head === '(initial)' ? [] : [r.head], title: '未提交的更改',
+    refs: '', date: '', author: r.changes.length + ' 项 · 暂存区与工作区'
+  })
+  return layout(commits)
+})
+const start = computed(() => Math.max(0, Math.floor(offset.value / 52) - 6))
+const trees = computed(() => (repo.value?.trees ?? '').split('\0\0').filter(Boolean).map(record => {
+  const [path, ...fields] = record.split('\0')
+  return { path: path.slice(9), head: fields.find(f => f.startsWith('HEAD '))?.slice(5),
+    branch: fields.find(f => f.startsWith('branch '))?.replace('branch refs/heads/', '') ?? '分离 HEAD' }
+}))
+const references = computed(() => rows.value.flatMap(({ commit }, index) =>
+  commit.refs.split(', ').filter(Boolean).map(ref => {
+    const full = ref.replace(/^HEAD -> /, '').replace(/^tag: /, '')
+    const kind = full.startsWith('refs/tags/') ? '标签' : full.startsWith('refs/remotes/') ? '远程' : '本地'
+    return { kind, label: full.replace(/^refs\/(heads|tags|remotes)\//, ''), index, id: commit.id }
+  })
+))
+async function locate(index: number) {
+  view.value = 'graph'
+  await nextTick()
+  jump(index)
+}
+const matches = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return q ? rows.value.flatMap(({ commit: c }, i) =>
+    [c.id, c.author, c.refs, c.title, c.date].some(v => v.toLowerCase().includes(q)) ? [i] : []) : []
+})
+function jump(i: number) {
+  if (list.value) list.value.scrollTop = Math.max(0, i * 52 - 52)
+}
+function locateHead() {
+  const i = rows.value.findIndex(r => r.commit.id === repo.value?.head)
+  if (i < 0) emit('notify', '已加载的历史中没有 HEAD 提交')
+  else jump(i)
+}
+function findNext() {
+  const i = matches.value.find(n => n * 52 > offset.value + 52) ?? matches.value[0]
+  if (i != null) jump(i)
+}
+async function run(fn: () => Promise<void>) {
+  if (busy.value) return
+  error.value = ''
+  busy.value = true
+  try { await fn() }
+  catch (e) { error.value = String(e) }
+  finally { busy.value = false }
+}
+async function switchRepo(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const path = select.value
+  select.value = current.value
+  await refresh(path, 200)
+}
+function refresh(path = current.value, limit = count) {
+  if (!path) return
+  return run(async () => {
+    const data = await invoke<Snapshot>('git_read', { path, count: limit, revision: null })
+    if (!alive) return
+    const root = paths.value.find(p => p.toLowerCase() === data.root.toLowerCase()) ?? data.root
+    if (root !== current.value) {
+      config.value = { paths: [...new Set([...paths.value, root])], current: root }
+      query.value = ''
+      offset.value = 0
+      jump(0)
+      view.value = 'graph'
+    }
+    repo.value = data
+    count = limit
+    await nextTick()
+    offset.value = list.value?.scrollTop ?? 0
+  })
+}
+async function add() {
+  if (!desktopMode) { error.value = '请在桌面版中选择本地 Git 仓库'; return }
+  const path = await open({ directory: true, multiple: false, title: '选择本地 Git 仓库' })
+  if (alive && path) {
+    await refresh(path, 200)
+    if (!error.value) view.value = 'graph'
+  }
+}
+function remove(path: string) {
+  const rest = paths.value.filter(p => p !== path)
+  const changed = path === current.value
+  config.value = { paths: rest, current: changed ? rest[0] ?? '' : current.value }
+  error.value = ''
+  if (changed) {
+    repo.value = undefined
+    query.value = ''
+    count = 200
+    if (rest.length) void refresh(rest[0])
+  }
+}
+function detail(commit: Commit) {
+  void run(async () => {
+    selected.value = commit
+    view.value = 'detail'
+    patch.value = ''
+    patch.value = await invoke<string>('git_read', { path: current.value, count, revision: commit.id })
+  })
+}
+async function copy(text: string) {
+  try { await clipboardWrite(text); emit('notify', '已复制') }
+  catch { emit('notify', '复制失败') }
+}
+onMounted(() => {
+  if (desktopMode) void refresh()
+  timer = window.setInterval(() => {
+    if (desktopMode && document.hasFocus() && !document.hidden && view.value === 'graph' && !error.value && offset.value < 52 && !query.value) void refresh()
+  }, 30000)
+})
+onUnmounted(() => { alive = false; clearInterval(timer) })
+</script>
+
+<template>
+  <section class="pane git" aria-label="Git 仓库">
+    <div class="bar">
+      <template v-if="view === 'graph'">
+        <select :value="current" :disabled="busy" aria-label="切换仓库" :title="current" @change="switchRepo">
+          <option v-for="p in paths" :key="p" :value="p">{{ paths.filter(q => name(q) === name(p)).length > 1 ? p : name(p) }}</option>
+        </select>
+        <button title="刷新本地记录" :disabled="busy" @click="refresh()"><RefreshCw :size="15"/></button>
+        <button title="仓库设置" :disabled="busy" @click="view = 'settings'; error = ''"><Settings :size="16"/></button>
+      </template>
+      <template v-else>
+        <button v-if="current" title="返回泳道图" :disabled="busy" @click="view = 'graph'; error = ''; if (!repo) refresh()"><ArrowLeft :size="16"/></button>
+        <strong>{{ view === 'settings' ? '仓库设置' : view === 'trees' ? '工作树' : view === 'refs' ? '分支与标签' : selected?.id === working ? '本地更改' : '提交详情' }}</strong>
+      </template>
+    </div>
+    <div v-if="error || (busy && (view !== 'graph' || !repo))" role="status">{{ error || '正在读取本地仓库…' }}</div>
+    <div v-if="view === 'settings'" class="scroll">
+      <p>选择本地项目目录，添加后即可切换浏览。移除仅取消收藏，保留磁盘文件。</p>
+      <button class="add" :disabled="busy" @click="add"><FolderPlus :size="16"/> 添加仓库</button>
+      <div v-for="p in paths" :key="p" class="bar card">
+        <button class="grow" :disabled="busy" @click="p === current && repo ? view = 'graph' : refresh(p, 200)">
+          <b>{{ name(p) }} {{ p === current ? ' · 当前' : '' }}</b><small>{{ p }}</small>
+        </button>
+        <button :title="'移除 ' + name(p)" :disabled="busy" @click="remove(p)"><X :size="15"/></button>
+      </div>
+    </div>
+    <div v-if="view === 'refs'" class="scroll">
+      <small>仅列出已加载历史中的引用，远程分支以本地记录为准。</small>
+      <button v-for="r in references" :key="r.kind + r.label" class="card reference" @click="locate(r.index)">
+        <small>{{ r.kind }}</small><b class="grow cut" :title="r.label">{{ r.label }}</b>{{ r.id.slice(0,7) }}
+      </button>
+    </div>
+    <div v-if="view === 'trees'" class="scroll">
+      <div v-for="t in trees" :key="t.path" class="card">
+        <b>{{ t.branch }}</b> · {{ t.head?.slice(0, 8) }}
+        <small>{{ t.path }}</small><button @click="copy(t.path)">复制路径</button>
+      </div>
+    </div>
+    <div v-if="view === 'detail' && selected" class="scroll">
+      <template v-if="selected.id !== working">
+        <button title="复制完整 SHA" @click="copy(selected.id)"><Copy :size="13"/> {{ selected.id.slice(0, 10) }}</button>
+        {{ selected.author }} · {{ selected.date }}
+        <small>{{ selected.refs }}</small>
+        <small v-if="selected.parents.length > 1">合并提交，以下与第一父提交比较</small>
+      </template>
+      <template v-else><small>左列为暂存区，右列为工作区。? 为未跟踪项，仅列出名称。</small>
+        <pre>{{ repo?.changes.join('\n') }}</pre>
+      </template>
+      <pre v-if="patch.length > 100000">{{ patch }}</pre>
+      <pre v-else><span v-for="(line, i) in patch.split('\n')" :key="i" :class="{ plus: line.startsWith('+'), minus: line.startsWith('-') }">{{ line + '\n' }}</span></pre>
+    </div>
+    <div v-show="view === 'graph' && repo" class="graph">
+      <div class="bar summary">
+        <button class="grow reference" title="分支与标签" @click="view = 'refs'">
+          <GitBranch :size="14"/><b class="grow cut">{{ repo?.branch === '(detached)' ? '分离 HEAD' : repo?.branch }}</b> ▾
+        </button>
+        <span title="基于本地上游记录，未联网">{{ repo?.tracking.replace('+','↑').replace('-','↓') }}</span>
+        <button @click="view = 'trees'">{{ trees.length }} 工作树</button>
+      </div>
+      <div class="bar">
+        <input v-model="query" type="search" placeholder="搜索已加载的提交、作者、分支或标签" @keydown.enter="findNext">
+        <button v-if="query" @click="findNext">{{ matches.length }} 项 ↓</button>
+        <button v-else @click="locateHead">HEAD</button>
+      </div>
+      <div ref="list" class="scroll" @scroll="offset = ($event.target as HTMLElement).scrollTop">
+        <p v-if="!rows.length">仓库暂无提交或更改</p>
+        <div :style="{ height: rows.length * 52 + 'px' }">
+          <div :style="{ transform: 'translateY(' + start * 52 + 'px)' }">
+            <button v-for="({commit:c,paths:lines,width,cx,color},i) in rows.slice(start,start+60)" :key="c.id"
+              class="row" :class="{ hit: matches.includes(start+i) }" :disabled="busy" @click="detail(c)">
+              <svg :width="width" height="52" :viewBox="'0 0 '+width+' 52'" preserveAspectRatio="none" aria-hidden="true">
+                <path v-for="(line,j) in lines" :key="j" :d="line.d" :stroke="line.color" fill="none" stroke-width="2" :stroke-dasharray="c.id === working ? '3 2' : undefined"/>
+                <circle :cx="cx" cy="26" r="4" :fill="c.id === working ? 'var(--panel-solid)' : color" :stroke="color"/>
+                <circle v-if="c.id === repo?.head || c.parents.length > 1" :cx="cx" cy="26" r="7" fill="none" :stroke="color"/>
+              </svg>
+              <span class="grow">
+                <span class="cut" :title="c.title">{{ c.title }}</span>
+                <small class="cut" :title="c.refs + ' ' + c.author + ' ' + c.date">
+                  <b v-if="c.refs">{{ c.refs.replace(/refs\/(heads|remotes|tags)\//g,'') }}</b>
+                  {{ c.id === working ? '' : c.id.slice(0,7) }} · {{ c.author }} {{ c.date }}
+                </small>
+              </span>
+            </button>
+          </div>
+        </div>
+        <button v-if="repo?.more && count < 5000" class="add" :disabled="busy" @click="refresh(current, count + 200)">加载更早的 200 条提交</button>
+        <p v-else-if="repo?.more">已显示最近 5000 条提交</p>
+      </div>
+    </div>
+  </section>
+</template>
+<style scoped>
+.git,.graph { display:flex;flex-direction:column;gap:7px;min-height:0;min-width:0;font-size:13px;color:var(--text-primary);overflow-wrap:anywhere }
+.git { padding:8px 12px }
+.graph,.scroll { flex:1 }
+.scroll { min-height:0;overflow:auto }
+.bar,button { display:flex;align-items:center;gap:6px }
+button,select,input { font:inherit;color:inherit;background:var(--surface-input);padding:7px;border:1px solid var(--border-subtle);border-radius:9px }
+button { cursor:pointer;justify-content:center;white-space:nowrap }
+button:hover,.hit { background:var(--surface-pill-hover) }
+.grow,select,input { flex:1;min-width:0 }
+button.grow { display:block;text-align:left;white-space:normal }
+button.reference { display:flex;text-align:left }
+.card,.add { width:100%;margin:7px 0;background:var(--surface-card);padding:9px;border-radius:11px }
+.add { background:var(--accent-fill);color:var(--accent-primary-fg);font-weight:600 }
+.summary { padding-left:5px }
+.summary button,.card button,.row { background:transparent;border:none }
+.row { width:100%;height:52px;padding:0 5px;text-align:left;gap:4px }
+.row:hover,.hit,.card button:hover { background:var(--surface-pill) }
+svg { flex:none;max-width:42% }
+small,.cut { display:block }
+small { color:var(--text-muted);margin-top:3px;font-size:11px }
+.cut { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+small b { background:var(--accent-soft);padding:0 4px;border-radius:4px }
+pre { padding:7px;background:var(--surface-card);white-space:pre-wrap;font:12px/1.55 Consolas,monospace;user-select:text }
+.plus { color:#13734b }
+.minus { color:#ad3636 }
+[data-theme=dark] .plus { color:#84dfab }
+[data-theme=dark] .minus { color:#ffa4a4 }
+</style>

@@ -5,13 +5,14 @@ import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
+import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
 import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, syncReminders, testReminderNotification } from './native'
 import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminderText as localNextReminderText, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
-const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }]
+const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }]
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const wide = ref(innerWidth >= 720)
@@ -157,11 +158,11 @@ onBeforeUnmount(() => {
 })
 function switchPanel(panel: Panel) {
   active.value = panel
-  if (panel !== 'todo' && panel !== 'launch' && panel !== 'reminder') other.value = panel
+  if (panel !== 'todo' && panel !== 'launch' && panel !== 'reminder' && panel !== 'git') other.value = panel
   opacityPopover.value = false
 }
 function focusSearch() {
-  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, symbols: null, launch: null, reminder: null }[active.value]?.value
+  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, symbols: null, launch: null, reminder: null, git: null }[active.value]?.value
   panel?.focusSearch()
 }
 function panelShortcut(event: KeyboardEvent) {
@@ -393,7 +394,7 @@ async function toggleCompact() {
         </nav>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
-          <button v-if="active !== 'symbols'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
+          <button v-if="active !== 'symbols' && active !== 'git'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
           <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
           <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
           <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
@@ -411,6 +412,7 @@ async function toggleCompact() {
         <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
         <CopyPanel v-show="wide ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
         <LaunchPanel v-show="wide ? rightPanel === 'launch' : active === 'launch'" />
+        <GitPanel :key="'git:' + data.settings.dataDir" v-if="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="wide ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
         <SymbolPanel v-show="wide ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor)" />
       </div>

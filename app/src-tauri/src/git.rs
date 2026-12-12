@@ -1,0 +1,246 @@
+use serde_json::{json, Value};
+use std::{
+    io::Read,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    if !Path::new(path).is_absolute() || !Path::new(path).is_dir() {
+        return Err("仓库目录不存在，请检查仓库设置".into());
+    }
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .args([
+            "--no-pager",
+            "--no-optional-locks",
+            "--no-lazy-fetch",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "color.ui=false",
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "log.showSignature=false",
+            "-C",
+            path,
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "无法启动 Git，请检查 Git 安装和 PATH")?;
+    let mut bytes = Vec::new();
+    let limit = if args[0] == "diff" || args[0] == "show" {
+        512 * 1024
+    } else {
+        16 * 1024 * 1024
+    };
+    let read = child
+        .stdout
+        .take()
+        .unwrap()
+        .take(limit + 1)
+        .read_to_end(&mut bytes);
+    let overflow = bytes.len() > limit as usize;
+    if overflow || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    read.map_err(|e| e.to_string())?;
+    let mut out = String::from_utf8_lossy(&bytes).into_owned();
+    if overflow && limit == 512 * 1024 {
+        out.push_str("\n… 内容过长，仅显示前 512 KiB")
+    } else if overflow {
+        return Err("仓库数据过大，请减少加载的历史记录".into());
+    } else if !status.success() {
+        return Err(format!(
+            "Git {} 读取失败，请检查仓库、访问权限和 Git 版本",
+            args[0]
+        ));
+    }
+    Ok(out)
+}
+
+fn snapshot(path: &str, count: usize) -> Result<Value, String> {
+    let root = git(path, &["rev-parse", "--show-toplevel"])?;
+    let root = root.trim_end();
+    let status = git(
+        root,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--no-renames",
+            "--ignore-submodules=dirty",
+        ],
+    )?;
+    let mut head = "";
+    let mut branch = "";
+    let mut tracking = "";
+    let mut changes = vec![];
+    for line in status.lines() {
+        if let Some(v) = line.strip_prefix("# branch.oid ") {
+            head = v
+        } else if let Some(v) = line.strip_prefix("# branch.head ") {
+            branch = v
+        } else if let Some(v) = line.strip_prefix("# branch.ab ") {
+            tracking = v
+        } else if let Some(v) = line.strip_prefix("1 ") {
+            changes.push(format!("{}  {}", &v[..2], v.splitn(8, ' ').last().unwrap()))
+        } else if let Some(v) = line.strip_prefix("u ") {
+            changes.push(format!("冲突  {}", v.splitn(10, ' ').last().unwrap()))
+        } else if !line.starts_with('#') {
+            changes.push(line.to_owned())
+        }
+    }
+    let trees = git(root, &["worktree", "list", "--porcelain", "-z"])?;
+    let mut args = vec![
+        "log",
+        "--topo-order",
+        "--branches",
+        "--remotes",
+        "--tags",
+        "--decorate=full",
+        "--format=%H%x00%P%x00%an%x00%as%x00%s%x00%D%x00",
+    ];
+    let max = format!("-{}", count + 1);
+    args.push(&max);
+    if head != "(initial)" {
+        args.push("HEAD")
+    }
+    args.push("--");
+    let log = git(root, &args)?;
+    let mut commits = vec![];
+    for row in log.split('\0').collect::<Vec<_>>().chunks_exact(6) {
+        commits.push(json!({"id":row[0].trim(),"parents":row[1].split_whitespace().collect::<Vec<_>>(),"author":row[2],"date":row[3],"title":row[4],"refs":row[5]}))
+    }
+    let more = commits.len() > count;
+    commits.truncate(count);
+    Ok(
+        json!({"root":root,"head":head,"branch":branch,"tracking":tracking,"changes":changes,"trees":trees,"commits":commits,"more":more}),
+    )
+}
+
+fn read(path: String, count: usize, revision: Option<String>) -> Result<Value, String> {
+    let Some(id) = revision else {
+        return snapshot(&path, count.clamp(1, 5000));
+    };
+    let options = [
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--no-renames",
+        "--ignore-submodules=dirty",
+    ];
+    if id == "working" {
+        let staged = git(&path, &[&["diff", "--cached"][..], &options].concat())?;
+        let unstaged = git(&path, &[&["diff"][..], &options].concat())?;
+        return Ok(json!(format!("已暂存\n{staged}\n未暂存\n{unstaged}")));
+    }
+    if !matches!(id.len(), 40 | 64) || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("提交编号无效".into());
+    }
+    let files = git(
+        &path,
+        &[
+            &[
+                "show",
+                "--format=%B",
+                "--first-parent",
+                "--name-status",
+                &id,
+            ][..],
+            &options,
+        ]
+        .concat(),
+    )?;
+    let patch = git(
+        &path,
+        &[
+            &["show", "--format=", "--first-parent", "-p", &id][..],
+            &options,
+        ]
+        .concat(),
+    )?;
+    Ok(json!(format!("{files}\n{patch}")))
+}
+
+#[tauri::command]
+pub async fn git_read(
+    path: String,
+    count: usize,
+    revision: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || read(path, count, revision))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_history_and_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().to_str().unwrap();
+        let run = |args: &[&str]| {
+            let result = Command::new("git")
+                .current_dir(path)
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{:?}", result);
+        };
+        run(&["init", "-b", "main"]);
+        assert_eq!(snapshot(path, 200).unwrap()["commits"], json!([]));
+        run(&["commit", "--allow-empty", "-m", "initial"]);
+        run(&["switch", "-c", "topic"]);
+        let file = temp.path().join("中文.txt");
+        std::fs::write(&file, "first\n").unwrap();
+        run(&["add", "中文.txt"]);
+        run(&["commit", "-m", "新增"]);
+        run(&["switch", "main"]);
+        run(&["merge", "--no-ff", "topic", "-m", "merged"]);
+        run(&["tag", "v1"]);
+        run(&["worktree", "add", "--detach", "other", "HEAD"]);
+        std::fs::write(&file, "second\n").unwrap();
+        let data = snapshot(path, 2).unwrap();
+        assert_eq!(data["more"], true);
+        assert_eq!(data["commits"][0]["parents"].as_array().unwrap().len(), 2);
+        assert!(data["commits"][0]["refs"]
+            .as_str()
+            .unwrap()
+            .contains("refs/tags/v1"));
+        assert_eq!(data["commits"][1]["title"], "新增");
+        assert!(data["trees"].as_str().unwrap().contains("detached"));
+        assert_eq!(data["changes"][0], ".M  中文.txt");
+        for (revision, expected) in [
+            (data["head"].as_str().unwrap(), "+first"),
+            ("working", "+second"),
+        ] {
+            assert!(read(path.into(), 1, Some(revision.into()))
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .contains(expected));
+        }
+    }
+}

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop;
+mod git;
 mod launcher;
 mod metadata;
 mod reminder;
@@ -59,6 +60,7 @@ fn main() {
             desktop::current_hotkey,
             desktop::hide_window,
             desktop::set_compact_window,
+            git::git_read,
             reminder::sync_reminders,
             reminder::next_reminder,
             reminder::test_reminder,

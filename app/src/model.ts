@@ -2,7 +2,7 @@ import { defaultSymbolGroups, type SymbolGroup } from './symbols'
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
 export type CopyPanelKind = 'prompt' | 'bookmark' | 'command'
-export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder'
+export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git'
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
 export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
@@ -191,6 +191,7 @@ export interface AppData {
   commands: SnippetItem[]
   symbolGroups: SymbolGroup[]
   bookmarks: BookmarkItem[]
+  git?: { paths: string[], current: string }
   reminders: ReminderItem[]
   settings: AppSettings
 }

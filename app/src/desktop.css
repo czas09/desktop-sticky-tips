@@ -96,7 +96,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .header-actions { gap: 2px; }
 .header-actions .icon-btn { flex: none; }
 .drag-space { flex: 1; min-width: 12px; height: 31px; }
-@media (max-width: 630px) {
+@media (max-width: 680px) {
   .widget-header {
     display: grid;
     grid-template: "drag actions" auto "tabs tabs" auto / minmax(12px, 1fr) auto;
@@ -104,7 +104,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
     padding-top: 5px;
   }
   .widget-header .tab-group { grid-area: tabs; }
-  .widget-header .tab-btn { flex: 1 0 auto; padding-inline: clamp(2px, calc(6vw - 17px), 12px); }
+  .widget-header .tab-btn { flex: 1 0 auto; padding-inline: clamp(2px, calc(6vw - 19px), 12px); }
   .header-actions { grid-area: actions; }
   .drag-space { grid-area: drag; }
 }
