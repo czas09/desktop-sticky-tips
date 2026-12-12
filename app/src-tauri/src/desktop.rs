@@ -32,6 +32,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     native::install(&window)?;
     apply_material(&window, window.theme().unwrap_or(Theme::Light));
+    apply_corner_rounding(&window);
 
     let window_for_events = window.clone();
     window.on_window_event(move |event| match event {
@@ -169,8 +170,8 @@ fn place_at_right(window: &WebviewWindow) -> tauri::Result<()> {
     let size = window.outer_size()?;
     let gap = (16.0 * monitor.scale_factor()).round() as i32;
     let x = work.position.x + (work.size.width as i32 - size.width as i32 - gap).max(0);
-    let y = work.position.y + (work.size.height as i32 - size.height as i32).clamp(0, 2 * gap);
-    window.set_position(PhysicalPosition::new(x, y))
+    window.set_size(tauri::PhysicalSize::new(size.width, work.size.height))?;
+    window.set_position(PhysicalPosition::new(x, work.position.y))
 }
 
 fn register_shortcut(
@@ -251,6 +252,8 @@ fn show(window: &WebviewWindow) -> Result<(), String> {
     {
         native::set_compact(window, false)?;
         native::hold_open(window)?;
+        // 改尺寸后确认圆角属性仍在（DWM 属性跟随窗口，但紧凑/展开会重建可视区域）。
+        apply_corner_rounding(window);
     }
     window.show().map_err(|_| "无法显示小贴士窗口。")?;
     if window.is_minimized().map_err(|_| "无法读取窗口状态。")? {
@@ -268,12 +271,47 @@ fn hide(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+/// 让 DWM 负责窗口轮廓的圆角。
+///
+/// WebView2 在 Windows 上是分层子窗口（`Intermediate D3D Window`），
+/// 由合成器直接绘制到屏幕上：父窗口的 `SetWindowRgn` 裁不到它，
+/// 网页层圆角之外的那一圈就会露出 Mica 材质层的冷白底色（F3F3F3），
+/// 表现为四个角上的白月牙（深色主题是 202020，与面板接近所以看不出来）。
+/// DWM 的窗口圆角是在合成层做的，能同时裁掉材质层与网页层，弧角因此是真正透明的。
+fn apply_corner_rounding(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        };
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        // Win11 的圆角半径是 8 DIP，网页层按这个半径铺满，弧内侧再补一道细描边。
+        let preference = DWMWCP_ROUND;
+        // SAFETY: 属性值在调用期间有效，DWM 只读取该缓冲区。
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd.0,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &preference as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 fn apply_material(window: &WebviewWindow, theme: Theme) {
     #[cfg(windows)]
     {
         let dark = theme == Theme::Dark;
         let (r, g, b) = if dark { (24, 24, 27) } else { (251, 234, 177) };
         let acrylic = if dark { (r, g, b, 120) } else { (r, g, b, 96) };
+        // 材质层只是窗口底色：窗口轮廓的圆角由 region 与 DWM 共同裁出，
+        // 两者半径一致，弧内侧不会露出底色，因此这里保留 Mica 的毛玻璃观感即可。
+        // 三种材质都不可用时（例如系统版本过低），退回到纯色底。
         let material = window_vibrancy::apply_mica(window, Some(dark))
             .or_else(|_| window_vibrancy::apply_acrylic(window, Some(acrylic)))
             .or_else(|_| window_vibrancy::apply_blur(window, Some(acrylic)));
@@ -321,7 +359,10 @@ mod native {
     const HIDE_DELAY: Duration = Duration::from_millis(450);
     const SNAP_DIP: i32 = 24;
     const STRIP_DIP: i32 = 7;
-    const CORNER_DIAMETER_DIP: i32 = 28;
+    // 窗口 region 的圆角必须和 DWM 的窗口圆角完全一致，否则两条弧之间那圈
+    // 没有任何像素绘制，会露出 Mica 材质层的冷白底色（四角发白）。
+    // DWM 的 DWMWCP_ROUND 圆角半径是 8 DIP，所以这里取 16 DIP 作为直径。
+    const CORNER_DIAMETER_DIP: i32 = 16;
     const COMPACT_WIDTH_DIP: i32 = 272;
     const COMPACT_HEIGHT_DIP: i32 = 50;
     const EDGE_ORDER: [Edge; 4] = [Edge::Right, Edge::Left, Edge::Top, Edge::Bottom];

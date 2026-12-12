@@ -3,12 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow } from './native'
-import { copyPanelNames, defaultGroups, fillVariables, initialData, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
+import LaunchPanel from './LaunchPanel.vue'
+import ReminderPanel from './ReminderPanel.vue'
+import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, syncReminders, testReminderNotification } from './native'
+import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminderText as localNextReminderText, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
-const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }]
+const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }]
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const wide = ref(innerWidth >= 720)
@@ -18,6 +20,7 @@ const promptPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const bookmarkPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const commandPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const ready = ref(false)
+const nextReminderText = ref<string | null>(null)
 const loadError = ref('')
 const saveError = ref('')
 const editor = ref<Editor | null>(null)
@@ -48,6 +51,8 @@ function resize() {
 function applyTheme() {
   const theme = effectiveTheme.value
   document.documentElement.dataset.theme = theme === 'system' ? (night.matches ? 'dark' : 'light') : theme
+  // 桌面版由原生层裁剪窗口圆角，网页层不再自带圆角，避免两条弧之间露出材质层
+  document.documentElement.dataset.shell = desktopMode ? 'native' : 'preview'
 }
 watch(effectiveTheme, applyTheme, { immediate: true })
 function dataCopy() { return JSON.parse(JSON.stringify(data.value)) as AppData }
@@ -59,6 +64,30 @@ function enqueueSave() {
 watch(data, () => {
   if (ready.value && !busySettings.value) void enqueueSave()
 }, { deep: true })
+/** 把提醒列表同步给 Rust 调度器，并刷新「下一个提醒」的展示。 */
+async function pushReminders() {
+  try {
+    await syncReminders(data.value.reminders ?? [])
+    // 原生调度器给出权威结果；浏览器预览模式下它不可用，改用前端计算。
+    const native = await nextReminder()
+    nextReminderText.value = native ?? localNextReminderText(data.value.reminders ?? [])
+  } catch (error) {
+    // 浏览器预览模式没有原生调度器，忽略即可。
+    if (desktopMode) showToast(`提醒同步失败：${String(error)}`)
+    else nextReminderText.value = localNextReminderText(data.value.reminders ?? [])
+  }
+}
+
+/** 立即弹一条测试通知，确认系统通知通道可用。 */
+async function testNotification() {
+  try {
+    await testReminderNotification()
+    showToast('已发送测试通知，请查看 Windows 通知中心')
+  } catch (error) {
+    showToast(String(error))
+  }
+}
+
 async function flush() {
   await writeQueue
   if (ready.value && saveError.value) await enqueueSave()
@@ -100,6 +129,7 @@ async function initialize() {
     data.value.settings.dataDir = snapshot.dataDir
     await applyStoredSettings(data.value.settings)
     ready.value = true
+    await pushReminders()
     if (!snapshot.data) await enqueueSave()
   } catch (error) { loadError.value = String(error) }
 }
@@ -108,6 +138,7 @@ onMounted(() => {
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
   void onQuit(() => { void quit() }).then(unlisten => { quitListener = unlisten })
+  void onReminderFired(() => { void pushReminders() })
   void initialize()
 })
 function flushWhenHidden() { if (document.hidden) void flush() }
@@ -119,11 +150,11 @@ onBeforeUnmount(() => {
 })
 function switchPanel(panel: Panel) {
   active.value = panel
-  if (panel !== 'todo') other.value = panel
+  if (panel !== 'todo' && panel !== 'launch' && panel !== 'reminder') other.value = panel
   opacityPopover.value = false
 }
 function focusSearch() {
-  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel }[active.value].value
+  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, launch: null, reminder: null }[active.value]?.value
   panel?.focusSearch()
 }
 function tabKeys(event: KeyboardEvent) {
@@ -333,7 +364,7 @@ async function toggleCompact() {
         </nav>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
-          <button class="icon-btn" title="搜索" aria-label="搜索" @click="focusSearch"><Search :size="15"/></button>
+          <button class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
           <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
           <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
           <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
@@ -350,6 +381,8 @@ async function toggleCompact() {
         <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove($event, 'prompt')" @copy="(item, shift) => copy(item, shift, 'prompt')" />
         <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
         <CopyPanel v-show="wide ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
+        <LaunchPanel v-show="wide ? rightPanel === 'launch' : active === 'launch'" />
+        <ReminderPanel v-show="wide ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
@@ -358,7 +391,7 @@ async function toggleCompact() {
 
       <footer class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span></template>
       </footer>
     </div>
 

@@ -40,6 +40,7 @@ fn validate(data: &Value) -> Result<(), String> {
             .iter()
             .all(|name| data.get(name).is_some_and(Value::is_array))
         && data.get("commands").is_none_or(Value::is_array)
+        && data.get("reminders").is_none_or(Value::is_array)
         && data.get("settings").is_some_and(Value::is_object)
     {
         Ok(())
@@ -167,6 +168,76 @@ mod tests {
         write_json(&path, &upgraded).unwrap();
         assert_eq!(snapshot(directory.path().into()).unwrap().data, Some(upgraded.clone()));
         upgraded["commands"] = json!("invalid");
+        assert!(validate(&upgraded).is_err());
+    }
+
+    #[test]
+    fn reminder_lists_round_trip_and_legacy_files_stay_readable() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(DATA_FILE);
+        // 旧结构文件没有 reminders 键，仍然可用
+        let legacy = json!({"version": 1, "todos": [], "prompts": [], "bookmarks": [], "settings": {}});
+        write_json(&path, &legacy).unwrap();
+        assert!(snapshot(directory.path().into()).unwrap().data.is_some());
+
+        let mut upgraded = snapshot(directory.path().into()).unwrap().data.unwrap();
+        upgraded["reminders"] = json!([{
+            "id": "r-1",
+            "label": "晨间拉伸",
+            "time": "07:30",
+            "days": [1, 2, 3, 4, 5],
+            "repeat": "daily",
+            "date": "",
+            "enabled": true,
+            "lastFiredAt": 0,
+            "order": 0,
+            "updatedAt": 1
+        }]);
+        write_json(&path, &upgraded).unwrap();
+        assert_eq!(
+            snapshot(directory.path().into()).unwrap().data,
+            Some(upgraded.clone())
+        );
+
+        // 月度提醒的字段可往返，且旧数据不带新字段时仍可用
+        upgraded["reminders"] = json!([{
+            "id": "r-2",
+            "label": "月度结算",
+            "time": "09:30",
+            "days": [],
+            "monthDays": [1, 15],
+            "monthEnd": true,
+            "repeat": "monthly",
+            "date": "",
+            "enabled": true,
+            "lastFiredAt": 0,
+            "order": 1,
+            "updatedAt": 1
+        }]);
+        write_json(&path, &upgraded).unwrap();
+        assert_eq!(
+            snapshot(directory.path().into()).unwrap().data,
+            Some(upgraded.clone())
+        );
+
+        // 旧提醒不带 monthDays / monthEnd 仍能正常读取
+        upgraded["reminders"] = json!([{
+            "id": "r-3",
+            "label": "晨间拉伸",
+            "time": "07:30",
+            "days": [1, 2],
+            "repeat": "daily",
+            "date": "",
+            "enabled": true,
+            "lastFiredAt": 0,
+            "order": 0,
+            "updatedAt": 1
+        }]);
+        write_json(&path, &upgraded).unwrap();
+        assert!(snapshot(directory.path().into()).unwrap().data.is_some());
+
+        // reminders 必须是数组
+        upgraded["reminders"] = json!("invalid");
         assert!(validate(&upgraded).is_err());
     }
 

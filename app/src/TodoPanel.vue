@@ -120,17 +120,21 @@ defineExpose({ focusSearch })
     <div class="widget-body">
       <div ref="list" class="card-list">
         <article v-for="item in active" :key="item.id" class="todo-card sortable-item" :class="{ 'is-completed': item.completed }" :data-color="item.color" @contextmenu.prevent="picker = item; tagQuery = ''">
-          <input class="todo-checkbox" type="checkbox" :checked="item.completed" :aria-label="`完成 ${item.title}`" @change="toggle(item)">
-          <div class="todo-content">
-            <input v-if="editing === item.id" v-model="editValue" class="inline-edit" maxlength="300" aria-label="编辑待办" @keydown.enter="!$event.isComposing && finishEdit(item, true)" @keydown.esc="finishEdit(item, false)" @blur="finishEdit(item, true)">
-            <div v-else class="todo-title" tabindex="0" title="双击编辑" @dblclick="startEdit(item, $event)" @keydown.enter="startEdit(item, $event)">{{ item.title }}</div>
-            <div class="todo-meta">
-              <button v-for="name in item.tags" :key="name" class="tag-chip" @click="tag = name">#{{ name }}</button>
-              <button class="tag-chip add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="11"/> +标签</button>
+          <div class="todo-main">
+            <input class="todo-checkbox" type="checkbox" :checked="item.completed" :aria-label="`完成 ${item.title}`" @change="toggle(item)">
+            <div class="todo-content">
+              <input v-if="editing === item.id" v-model="editValue" class="inline-edit" maxlength="300" aria-label="编辑待办" @keydown.enter="!$event.isComposing && finishEdit(item, true)" @keydown.esc="finishEdit(item, false)" @blur="finishEdit(item, true)">
+              <div v-else class="todo-title" tabindex="0" title="双击编辑" @dblclick="startEdit(item, $event)" @keydown.enter="startEdit(item, $event)">{{ item.title }}</div>
+              <div v-if="item.tags.length" class="todo-meta">
+                <button v-for="name in item.tags" :key="name" class="tag-chip" @click="tag = name">#{{ name }}</button>
+              </div>
             </div>
           </div>
           <div class="todo-hover-tools">
-            <span v-if="sort === 'manual'" class="drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
+            <div class="todo-tool-row">
+              <span v-if="sort === 'manual'" class="drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
+              <button class="tool-icon add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="13" /></button>
+            </div>
             <div class="color-dots">
               <button v-for="choice in colors" :key="choice.label" class="color-dot" :data-color="choice.value || 'none'" :title="choice.label" :aria-label="choice.label" @click="color(item, choice.value)" />
             </div>
@@ -144,11 +148,18 @@ defineExpose({ focusSearch })
       </div>
       <template v-if="completedOpen">
         <article v-for="item in completed" :key="item.id" class="todo-card is-completed" :data-color="item.color" @contextmenu.prevent="picker = item; tagQuery = ''">
-          <input class="todo-checkbox" type="checkbox" checked :aria-label="`恢复 ${item.title}`" @change="toggle(item)">
-          <div class="todo-content">
-            <input v-if="editing === item.id" v-model="editValue" class="inline-edit" maxlength="300" aria-label="编辑待办" @keydown.enter="!$event.isComposing && finishEdit(item, true)" @keydown.esc="finishEdit(item, false)" @blur="finishEdit(item, true)">
-            <div v-else class="todo-title" tabindex="0" title="双击编辑" @dblclick="startEdit(item, $event)" @keydown.enter="startEdit(item, $event)">{{ item.title }}</div>
-            <div class="todo-meta"><span v-for="name in item.tags" :key="name" class="tag-chip">#{{ name }}</span><button class="tag-chip add-tag" @click="picker = item; tagQuery = ''">+标签</button></div>
+          <div class="todo-main">
+            <input class="todo-checkbox" type="checkbox" checked :aria-label="`恢复 ${item.title}`" @change="toggle(item)">
+            <div class="todo-content">
+              <input v-if="editing === item.id" v-model="editValue" class="inline-edit" maxlength="300" aria-label="编辑待办" @keydown.enter="!$event.isComposing && finishEdit(item, true)" @keydown.esc="finishEdit(item, false)" @blur="finishEdit(item, true)">
+              <div v-else class="todo-title" tabindex="0" title="双击编辑" @dblclick="startEdit(item, $event)" @keydown.enter="startEdit(item, $event)">{{ item.title }}</div>
+              <div v-if="item.tags.length" class="todo-meta"><span v-for="name in item.tags" :key="name" class="tag-chip">#{{ name }}</span></div>
+            </div>
+          </div>
+          <div class="todo-hover-tools">
+            <div class="todo-tool-row">
+              <button class="tool-icon add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="13" /></button>
+            </div>
           </div>
         </article>
       </template>

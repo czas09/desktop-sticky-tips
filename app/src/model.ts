@@ -1,6 +1,6 @@
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
-export type Panel = 'todo' | 'prompt' | 'bookmark' | 'command'
-export type CopyPanelKind = Exclude<Panel, 'todo'>
+export type Panel = 'todo' | 'prompt' | 'bookmark' | 'command' | 'launch' | 'reminder'
+export type CopyPanelKind = Exclude<Panel, 'todo' | 'launch' | 'reminder'>
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
 export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
@@ -37,6 +37,142 @@ export interface BookmarkItem {
   order: number
   updatedAt: number
 }
+
+export type ReminderRepeat = 'daily' | 'monthly' | 'once'
+
+export interface ReminderItem {
+  id: string
+  /** 提醒标题，显示在系统通知正文与卡片副标题 */
+  label: string
+  /** 触发时刻，本地时间 24 小时制 HH:mm */
+  time: string
+  /** 重复的星期：1=周一 … 7=周日；repeat 为 'daily' 时使用 */
+  days: number[]
+  /** repeat 为 'monthly' 时使用：每月几号，1~31，可多选 */
+  monthDays: number[]
+  /** repeat 为 'monthly' 时使用：是否包含「月末」（每月最后一天） */
+  monthEnd: boolean
+  repeat: ReminderRepeat
+  /** 仅一次时的目标日期 YYYY-MM-DD */
+  date: string
+  enabled: boolean
+  /** 上次实际触发的时间戳（毫秒）；0 表示从未触发 */
+  lastFiredAt: number
+  /** 手动排序序号 */
+  order: number
+  updatedAt: number
+}
+
+export const weekdayNames = ['一', '二', '三', '四', '五', '六', '日'] as const
+export const weekdayFull = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
+
+/** 概括重复规则，用于卡片上的标签 */
+export function repeatLabel(item: Pick<ReminderItem, 'repeat' | 'days' | 'date' | 'monthDays' | 'monthEnd'>) {
+  if (item.repeat === 'once') return item.date ? `仅一次 · ${item.date}` : '仅一次'
+  if (item.repeat === 'monthly') {
+    const count = item.monthDays.length + (item.monthEnd ? 1 : 0)
+    if (!count) return '每月'
+    if (count === 1) return item.monthEnd ? '每月 · 月末' : `每月 · ${item.monthDays[0]} 号`
+    return `每月 · ${count} 次`
+  }
+  if (!item.days.length) return '每日'
+  if (item.days.length === 7) return '每日'
+  if (item.days.join() === '1,2,3,4,5') return '工作日'
+  if (item.days.join() === '6,7') return '周末'
+  return item.days.map(day => weekdayNames[day - 1] ?? '').join(' ')
+}
+
+
+/**
+ * 某条提醒的下一次触发：返回展示文案与真实触发时刻。
+ *
+ * 与 Rust 侧 `next_occurrence` 的判定保持一致：
+ * - 仅一次看日期
+ * - 每天看星期
+ * - 每月按真实日历逐日匹配（29/30/31 号在没有该日期的月份自动跳过，「月末」= 当月最后一天）
+ *
+ * 且今天该时刻已过时会继续往后找。
+ */
+export function nextOccurrenceDetail(item: ReminderItem, now = new Date()): { text: string, at: number } | null {
+  const [hour, minute] = item.time.split(':').map(part => Number(part))
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null
+  if (hour > 23 || minute > 59) return null
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const current = now.getHours() * 60 + now.getMinutes()
+  // 月度提醒的搜索窗口要跨月，62 天足够覆盖两个月边界
+  const span = item.repeat === 'monthly' ? 62 : 7
+  for (let offset = 0; offset <= span; offset++) {
+    const date = new Date(today)
+    date.setDate(today.getDate() + offset)
+    const weekday = date.getDay() === 0 ? 7 : date.getDay()
+    const matches = item.repeat === 'once'
+      ? item.date === todayDate(date)
+      : item.repeat === 'monthly'
+        ? monthlyHit(item, date)
+        : !item.days.length || item.days.includes(weekday)
+    if (!matches) continue
+    if (offset === 0 && hour * 60 + minute <= current) continue
+    const at = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute).getTime()
+    const text = item.repeat === 'monthly'
+      ? `${monthLabel(date, today)} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+      : `${offset === 0 ? '今天' : offset === 1 ? '明天' : weekdayFull[weekday - 1]} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+    return { text, at }
+  }
+  return null
+}
+
+/**
+ * 某一天是否命中月度提醒。
+ *
+ * 按真实日历逐日匹配：29/30/31 号在短月里根本不会被遍历到，因此自动跳过；
+ * 「月末」= 该月最后一天。与 31 号同时选中时指向同一天，只会产生一个候选。
+ */
+export function monthlyHit(item: Pick<ReminderItem, 'monthDays' | 'monthEnd'>, date: Date) {
+  const day = date.getDate()
+  const isLastDay = day === daysInMonth(date.getFullYear(), date.getMonth())
+  return item.monthDays.includes(day) || (item.monthEnd && isLastDay)
+}
+
+/** 该月的天数。 */
+export function daysInMonth(year: number, month: number) {
+  return new Date(year, month + 1, 0).getDate()
+}
+
+/** 月度提醒的日期文案：今天 / 明天 / 同月「12月25日」 / 跨月「下月1日」 / 跨年。 */
+function monthLabel(date: Date, today: Date) {
+  if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`
+  }
+  if (date.getFullYear() === today.getFullYear()) return `下月${date.getDate()}日`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+/** 计算某条提醒的下一次触发描述，如「明天 07:30」。 */
+export function nextOccurrence(item: ReminderItem, now = new Date()): string | null {
+  return nextOccurrenceDetail(item, now)?.text ?? null
+}
+
+/**
+ * 在全部已开启的提醒中挑出最近的一次。
+ *
+ * 按真实触发时刻排序，而不是按「时刻的分钟数」——月度的「12月15日」与
+ * 「下月1日」无法用分钟数比较大小。
+ */
+export function nextReminderText(items: ReminderItem[], now = new Date()): string | null {
+  let best: { text: string, at: number } | null = null
+  for (const item of items) {
+    if (!item.enabled) continue
+    const detail = nextOccurrenceDetail(item, now)
+    if (!detail) continue
+    if (!best || detail.at < best.at) best = detail
+  }
+  return best?.text ?? null
+}
+
+export const isValidReminderTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim())
+export const todayDate = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
 export interface AppSettings {
   theme: Theme
   opacity: number
@@ -52,6 +188,7 @@ export interface AppData {
   prompts: SnippetItem[]
   commands: SnippetItem[]
   bookmarks: BookmarkItem[]
+  reminders: ReminderItem[]
   settings: AppSettings
 }
 
@@ -119,6 +256,15 @@ export function initialData(directory = ''): AppData {
       ['中英互译', '翻译', '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}'],
     ].map(([title, category, content], order) => ({ id: crypto.randomUUID(), title, category, content, pinned: order === 0, order, useCount: 0, updatedAt: now })),
     commands: [],
+    reminders: [
+      ['晨间拉伸与喝水', '07:30', [1, 2, 3, 4, 5, 6, 7], [] as number[], false],
+      ['周会前整理进度', '10:00', [1, 2, 3, 4, 5], [] as number[], false],
+      ['下班前写今日待办', '22:30', [1, 2, 3, 4, 5, 6, 7], [] as number[], false],
+      ['月度结算', '09:30', [] as number[], [1, 15] as number[], true],
+    ].map(([label, time, days, monthDays, monthEnd], order) => ({ id: crypto.randomUUID(), label: label as string,
+      time: time as string, days: days as number[], monthDays: monthDays as number[], monthEnd: monthEnd as boolean,
+      repeat: (monthDays as number[]).length || (monthEnd as boolean) ? 'monthly' as ReminderRepeat : 'daily' as ReminderRepeat,
+      date: '', enabled: true, lastFiredAt: 0, order, updatedAt: now })),
     bookmarks: [
       ['Microsoft Learn', 'https://learn.microsoft.com/zh-cn/', '文档', 'MS', '#0f6cbd'],
       ['MDN Web 文档', 'https://developer.mozilla.org/zh-CN/', '开发', 'MDN', '#374785'],

@@ -3,17 +3,22 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { AppData, AppSettings } from './model'
+import { sendNotification } from '@tauri-apps/plugin-notification'
+import type { AppData, AppSettings, ReminderItem } from './model'
 
 const desktop = isTauri()
+/** 浏览器预览模式下没有原生能力，一键启动不可用。 */
+export const desktopMode = desktop
 const previewKey = 'sticky-tips-preview'
 export type Snapshot = { dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
+export type LaunchProject = { id: string, name: string, icon: string, directory: string, command: string, url: string }
+export type LaunchOutcome = { url: string, started: boolean }
 
-type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands'> & { commands?: AppData['commands'] }) | null }
+type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands' | 'reminders'> & { commands?: AppData['commands'], reminders?: AppData['reminders'] }) | null }
 
 function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
-  return { dataDir, data: data ? { ...data, commands: data.commands ?? [] } : null }
+  return { dataDir, data: data ? { ...data, commands: data.commands ?? [], reminders: data.reminders ?? [] } : null }
 }
 
 export const load = async (): Promise<Snapshot> => normalizeSnapshot(desktop
@@ -47,7 +52,31 @@ export const changeDirectory = async (directory: string, data: AppData): Promise
   normalizeSnapshot(await invoke<StoredSnapshot>('change_data_directory', { directory, data }))
 export const pageMetadata = (url: string, includeTitle: boolean): Promise<PageMetadata> => desktop
   ? invoke('page_metadata', { url, includeTitle }) : Promise.resolve({ title: null, faviconUrl: null })
+export const listProjects = (): Promise<LaunchProject[]> => desktop ? invoke('list_projects') : Promise.resolve([])
+
+export const launchProject = (id: string): Promise<LaunchOutcome> => desktop
+  ? invoke('launch_project', { id })
+  : Promise.reject(new Error('一键启动仅在桌面版中可用'))
+
 export const openBookmark = async (url: string) => {
   if (desktop) await invoke('open_bookmark', { url })
   else window.open(url, '_blank', 'noopener,noreferrer')
 }
+
+
+/** 把提醒列表同步给 Rust 调度器。窗口隐藏时提醒依然会按时弹出。 */
+export const syncReminders = (reminders: ReminderItem[]): Promise<void> =>
+  desktop ? invoke<void>('sync_reminders', { reminders }) : Promise.resolve()
+
+/** 查询下一次提醒的展示文本，如「明天 07:30」。 */
+export const nextReminder = (): Promise<string | null> =>
+  desktop ? invoke<string | null>('next_reminder') : Promise.resolve(null)
+
+/** 立即弹一条测试通知，用于确认系统通知通道是否可用。 */
+export const testReminderNotification = (): Promise<void> =>
+  desktop ? invoke<void>('test_reminder') : Promise.reject(new Error('系统通知仅在桌面版中可用'))
+
+/** 提醒触发时 Rust 会推送该事件，载荷为提醒 id。 */
+export const onReminderFired = (handler: (id: string) => void) =>
+  desktop ? listen<string>('reminder-fired', event => handler(event.payload))
+    : Promise.resolve(() => {})

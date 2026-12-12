@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop;
+mod launcher;
 mod metadata;
+mod reminder;
 mod storage;
 
 use tauri::AppHandle;
@@ -35,8 +37,14 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(storage::Store::default())
-        .setup(|app| desktop::setup(app.handle()))
+        .manage(reminder::Reminders::default())
+        .setup(|app| {
+            desktop::setup(app.handle())?;
+            reminder::setup(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             storage::load_data,
             storage::save_data,
@@ -45,10 +53,15 @@ fn main() {
             exit_app,
             show_window,
             open_bookmark,
+            launcher::list_projects,
+            launcher::launch_project,
             desktop::configure_window,
             desktop::current_hotkey,
             desktop::hide_window,
-            desktop::set_compact_window
+            desktop::set_compact_window,
+            reminder::sync_reminders,
+            reminder::next_reminder,
+            reminder::test_reminder,
         ])
         .run(tauri::generate_context!())
         .expect("桌面小贴士启动失败");
