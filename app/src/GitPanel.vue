@@ -167,7 +167,7 @@ watch(() => props.visible, visible => {
   }
   timer = window.setInterval(() => {
     if (!document.hidden && view.value !== 'settings') void refresh()
-  }, 30000)
+  }, 5 * 60 * 1000)
 }, { immediate: true })
 onUnmounted(() => { alive = false; clearInterval(timer) })
 </script>
