@@ -6,7 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { sendNotification } from '@tauri-apps/plugin-notification'
 import type { AppData, AppSettings, ReminderItem } from './model'
 
-import { defaultSymbolGroups, withSymbolDefaults } from './symbols'
+import { defaultSymbolGroups, grayCircle, grayCircleFilter, withSymbolDefaults } from './symbols'
 
 const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
@@ -45,7 +45,9 @@ export const clipboardRead = () => desktop ? readText() : navigator.clipboard.re
 export async function clipboardWrite(text: string, color?: string) {
   const write = async () => {
     if (color && /^#[0-9a-f]{6}$/i.test(color)) {
-      const html = `<span style="color: ${color}">${text === '⬤' ? '⬤' : '★'}</span>`
+      const html = text === grayCircle
+        ? `<span style="filter: ${grayCircleFilter}">${grayCircle}</span>`
+        : `<span style="color: ${color}">★</span>`
       if (desktop) return writeHtml(html, text)
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
         return navigator.clipboard.write([new ClipboardItem({

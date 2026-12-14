@@ -11,15 +11,23 @@ export interface SymbolGroup {
   entries: SymbolEntry[]
 }
 
+// 用 Emoji 变体区分浅灰圆与普通白圆，保持与彩色圆相同的字形尺寸。
+export const grayCircle = '⚪️'
+export const grayCircleFilter = 'brightness(78%)'
+
 export function withSymbolDefaults(groups: SymbolGroup[]): SymbolGroup[] {
   const emoji = groups.find(group => group.id === 'emoji')
-  if (emoji && !emoji.defaultsVersion) {
-    emoji.defaultsVersion = 1
+  if (!emoji || (emoji.defaultsVersion ?? 0) >= 2) return groups
+  const previous = emoji.entries.find(entry => entry.value === '⬤' && entry.circleColor)
+  if (previous && !emoji.entries.some(entry => entry.value === grayCircle)) {
+    previous.value = grayCircle
+  } else if (!emoji.defaultsVersion) {
     const white = emoji.entries.findIndex(entry => entry.value === '⚪')
-    if (!emoji.entries.some(entry => entry.value === '⬤')) {
-      emoji.entries.splice(white < 0 ? emoji.entries.length : white, 0, { value: '⬤', label: '浅灰色圆圈', circleColor: '#bdbdbd' })
+    if (!emoji.entries.some(entry => entry.value === grayCircle)) {
+      emoji.entries.splice(white < 0 ? emoji.entries.length : white, 0, { value: grayCircle, label: '浅灰色圆圈', circleColor: '#bdbdbd' })
     }
   }
+  emoji.defaultsVersion = 2
   return groups
 }
 

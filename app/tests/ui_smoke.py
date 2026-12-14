@@ -59,16 +59,25 @@ def smoke(page):
     symbols_tab.click()
     symbols = page.get_by_role('region', name='字符复制')
     keys = symbols.get_by_role('button', name=re.compile('^复制 '))
-    values = '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⬤ ⚪ 🤔 T t Y y ★ ☆ ⭐ 🌟 🔴★ 🟠★ 🟡★ 🟢★ 🔵★ 🟣★ 🟤★'.split()
+    values = '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪️ ⚪ 🤔 T t Y y ★ ☆ ⭐ 🌟 🔴★ 🟠★ 🟡★ 🟢★ 🔵★ 🟣★ 🟤★'.split()
     expect(keys).to_have_count(len(values))
     for key, value in zip(keys.all(), values):
         expect(key).to_have_text('★' if len(value) > 1 and value.endswith('★') else value)
         key.click()
         expect(key.get_by_label('已复制')).to_be_visible()
         assert page.evaluate('navigator.clipboard.readText()') == value
-        if value == '⬤':
+        if value == '⚪️':
             rich = page.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
-            assert '⬤' in rich and ('#bdbdbd' in rich or '189, 189, 189' in rich), rich
+            assert page.evaluate('''circle => {
+                const ctx = document.createElement('canvas').getContext('2d')
+                return [12, 14, 16, 18, 21].every(size => {
+                    ctx.font = size + 'px Segoe UI'
+                    const a = ctx.measureText(circle), b = ctx.measureText('🟢')
+                    return ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight',
+                            'actualBoundingBoxAscent', 'actualBoundingBoxDescent'].every(k => a[k] === b[k])
+                })
+            }''', value)
+            assert '⚪️' in rich and 'brightness(' in rich, rich
     rich = page.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert '★' in rich and ('#94613d' in rich or '148, 97, 61' in rich), rich
     symbols.get_by_role('button', name='管理字符').click()
