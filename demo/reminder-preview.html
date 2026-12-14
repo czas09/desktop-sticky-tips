@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<title>桌面小贴士 — 新增「提醒」页签界面稿</title>
+<link rel="stylesheet" href="../styles/theme-tokens.css" />
+<link rel="stylesheet" href="../styles/components.css" />
+<link rel="stylesheet" href="../app/src/desktop.css" />
+<style>
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    gap: 40px; padding: 26px;
+    background: radial-gradient(circle at 30% 30%, #5aa9ff 0%, #c7e0fb 45%, #dbeafe 100%);
+    font-family: var(--font-sans);
+  }
+  [hidden] { display: none !important; }
+  /* 视口 <= 420px 时按真机小窗渲染，便于逐像素核对 */
+  @media (max-width: 420px) {
+    body { padding: 0; display: block; }
+    .app-shell { border-radius: 0; box-shadow: none; }
+    .toast-stage { display: none; }
+  }
+  /* 半透明卡片需要不透明底色，否则会与页面背景混色 */
+  /* 取景框内禁用毛玻璃并强制不透明底，否则 backdrop-filter 采样到 iframe 透明黑底，
+     半透明卡片会混成灰色（iframe 合成假象，真机磨砂窗口不受影响） */
+  body.device-frame .sticky-widget,
+  body.device-frame .alarm-card,
+  body.device-frame .todo-card,
+  body.device-frame .copy-card,
+  body.device-frame .input-box { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body.device-frame .sticky-widget { background: var(--panel-solid); }
+  body.device-frame .alarm-card,
+  body.device-frame .todo-card { background: var(--surface-card); }
+  body.device-frame[data-frame-light] .alarm-card,
+  body.device-frame[data-frame-light] .todo-card { background: #fffcef; }
+
+  /* 真机外壳：380 x 570 逻辑像素 */
+  .app-shell {
+    width: 100%; max-width: 380px; height: 570px; flex: none; border-radius: var(--radius-window);
+    overflow: hidden; box-shadow: var(--shadow-window);
+  }
+  body { flex-wrap: wrap; }
+  .app-shell.is-360 { max-width: 360px; }
+  /* 双栏模式：>=720px 时左栏待办、右栏提醒（对齐 App.vue 的 split 逻辑） */
+  body.split-mode .app-shell { max-width: 760px; }
+  body.split-mode .todo-pane { display: flex; }
+  body.split-mode .full-window { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr auto; }
+  body.split-mode .widget-header { grid-column: 1 / -1; }
+  body.split-mode .widget-footer { grid-column: 1 / -1; }
+  body.split-mode .todo-pane { border-right: 1px solid var(--border-subtle); }
+
+  /* 指定视口宽度：?w=360 用于最小尺寸核对 */
+  body.viewport-360 { max-width: 360px; }
+
+  /* ===== 提醒页签专用样式 ===== */
+  .reminder-toolbar { display: flex; align-items: center; gap: 8px; padding: 0 14px 10px; }
+  .reminder-toolbar .filter-row { flex: 1; min-width: 0; }
+
+  .todo-pane { display: none; }
+  /* 紧凑头部只在 compact-mode 下出现（desktop.css 默认是 display:flex） */
+  body:not(.compact-mode) .compact-header { display: none; }
+  /* 紧凑模式 272x50：只保留折叠头部 */
+  body.compact-mode .full-window { display: none; }
+  body.compact-mode .compact-header { display: flex; height: 100%; padding: 5px 8px 5px 4px; gap: 3px; }
+  body.compact-mode .compact-grip { display: grid; width: 32px; place-items: center; color: var(--text-muted); }
+  body.compact-mode .compact-restore { display: flex; flex: 1; align-items: center; gap: 9px; padding: 0 10px;
+    color: var(--text-primary); background: transparent; border: 0; border-radius: 8px; font-weight: 600; text-align: left; }
+  body.compact-mode .compact-restore svg { color: var(--accent-primary); flex: none; }
+  body.compact-mode .sticky-widget { border-radius: 8px; }
+  body.compact-mode .app-shell { max-width: 272px; height: 50px; }
+
+  [data-theme="light"] .alarm-card { background: #fffcef; }
+  [data-theme="light"] .todo-card { background: #fffcef; }
+
+  .alarm-card {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+    padding: 11px 12px 11px 14px; position: relative; overflow: hidden;
+    background: var(--surface-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); box-shadow: var(--shadow-card);
+    transition: background .15s ease, box-shadow .15s ease;
+  }
+  .alarm-card:hover { background: var(--surface-card-hover); box-shadow: var(--shadow-card-hover); }
+  .alarm-card::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: transparent;
+  }
+  .alarm-card.is-on::before { background: var(--accent-primary); }
+  .alarm-card.is-off { opacity: .5; }
+
+  .alarm-time {
+    font-size: 24px; font-weight: 300; line-height: 1.05; letter-spacing: -.5px;
+    color: var(--text-primary); font-variant-numeric: tabular-nums;
+  }
+  .alarm-card.is-off .alarm-time { color: var(--text-muted); }
+  .alarm-label { margin-top: 3px; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+  .alarm-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 7px; }
+  .alarm-day {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 19px; height: 19px; border-radius: 6px; font-size: 11px; font-weight: 600;
+    background: var(--surface-pill); color: var(--text-muted);
+  }
+  .alarm-day.is-on { background: var(--accent-primary); color: #1a202c; }
+  /* 浅色主题下 accent-primary 为深棕，文字改用浅色保证对比度 */
+  [data-theme="light"] .alarm-day.is-on { color: #fff8da; }
+  .alarm-tag { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-pill);
+    background: var(--surface-pill); color: var(--text-secondary); }
+
+  /* 开关 */
+  .switch { position: relative; width: 40px; height: 22px; flex: none; display: inline-block; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
+  .switch-track {
+    position: absolute; inset: 0; border-radius: 999px; background: var(--surface-pill-hover);
+    border: 1px solid var(--border-strong); transition: background .18s ease, border-color .18s ease;
+  }
+  .switch-thumb {
+    position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--text-muted); transition: transform .18s ease, background .18s ease;
+  }
+  .switch input:checked ~ .switch-track { background: var(--accent-fill); border-color: var(--accent-primary); }
+  .switch input:checked ~ .switch-thumb { transform: translateX(18px); background: var(--accent-primary); }
+  .switch input:focus-visible ~ .switch-track { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+
+  .alarm-next {
+    display: flex; align-items: center; gap: 7px; margin-top: 10px;
+    padding: 8px 10px; border-radius: 8px; font-size: 11.5px; color: var(--text-secondary);
+    background: var(--surface-pill); border: 1px solid var(--border-subtle);
+  }
+  .alarm-next b { color: var(--text-primary); font-weight: 600; }
+  .alarm-next svg { color: var(--accent-primary); flex: none; }
+
+  /* ===== Windows 系统通知模拟 ===== */
+  .toast-stage { width: 320px; flex: none; display: flex; flex-direction: column; gap: 12px; }
+  .toast-caption { margin: 0; font-size: 11.5px; color: #334155; font-weight: 600; }
+  .toast-caption span { font-weight: 400; color: #64748b; }
+  .win-toast {
+    display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px;
+    padding: 13px 14px; border-radius: 9px; background: rgba(249, 250, 251, .97);
+    border: 1px solid rgba(15, 23, 42, .10); box-shadow: 0 8px 26px rgba(15, 23, 42, .16);
+    color: #1a202c; font-family: "Microsoft YaHei UI", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  }
+  .win-toast-app { display: flex; align-items: center; gap: 7px; grid-column: 1 / -1; }
+  .win-toast-app i { width: 15px; height: 15px; border-radius: 4px; flex: none;
+    background: linear-gradient(145deg, #ffe783, #f7c745); }
+  .win-toast-app b { font-size: 12px; font-weight: 600; color: #334155; }
+  .win-toast-app time { margin-left: auto; font-size: 11px; color: #94a3b8; }
+  .win-toast h4 { margin: 0; font-size: 13.5px; font-weight: 600; color: #111827; }
+  .win-toast p { margin: 3px 0 0; font-size: 12.5px; color: #475569; line-height: 1.45; }
+  .win-toast-actions { display: flex; gap: 8px; margin-top: 10px; }
+  .win-toast-actions span { padding: 4px 11px; border-radius: 5px; font-size: 12px; color: #1f2937;
+    background: #fff; border: 1px solid rgba(15, 23, 42, .12); }
+</style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sticky-widget" aria-label="Windows 桌面小贴士">
+      <header class="compact-header">
+        <span class="compact-grip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/></svg></span>
+        <button class="compact-restore" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5"/></svg>
+          <span>桌面小贴士</span>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+      </header>
+      <div class="full-window">
+        <header class="widget-header">
+          <nav class="tab-group" role="tablist">
+            <button class="tab-btn" role="tab">待办</button>
+            <button class="tab-btn" role="tab">提示词</button>
+            <button class="tab-btn" role="tab">网址</button>
+            <button class="tab-btn" role="tab">常用指令</button>
+            <button class="tab-btn" role="tab">启动</button>
+            <button class="tab-btn is-active" role="tab" aria-selected="true">提醒</button>
+          </nav>
+          <span class="drag-space"></span>
+          <div class="header-actions">
+            <button class="icon-btn" title="搜索">🔍</button>
+            <button class="icon-btn is-pinned" title="置顶窗口">📌</button>
+            <button class="icon-btn" title="透明度">👁</button>
+            <button class="icon-btn" title="设置">⚙</button>
+          </div>
+        </header>
+
+        <section class="pane todo-pane" aria-label="待办事项">
+          <div class="reminder-toolbar">
+            <div class="filter-row"><div class="filter-pills">
+              <button class="filter-pill is-active">全部</button>
+              <button class="filter-pill">#工作</button>
+            </div></div>
+            <button class="btn-primary">＋ 新建</button>
+          </div>
+          <div class="widget-body"><div class="card-list">
+            <article class="todo-card" data-color="red">
+              <div class="todo-main">
+                <input class="todo-checkbox" type="checkbox"><div class="todo-content">
+                  <div class="todo-title">整理 Q4 需求评审文档</div>
+                  <div class="todo-meta"><span class="tag-chip">#工作</span><span class="tag-chip">#紧急</span></div>
+                </div>
+              </div>
+            </article>
+            <article class="todo-card" data-color="blue">
+              <div class="todo-main">
+                <input class="todo-checkbox" type="checkbox"><div class="todo-content">
+                  <div class="todo-title">核对本周项目排期</div>
+                  <div class="todo-meta"><span class="tag-chip">#今天</span></div>
+                </div>
+              </div>
+            </article>
+          </div></div>
+          <footer class="widget-footer">双栏模式：左栏待办，右栏提醒</footer>
+        </section>
+
+        <section class="reminder-pane pane" aria-label="每日提醒">
+          <div class="reminder-toolbar">
+            <div class="filter-row">
+              <div class="filter-pills">
+                <button class="filter-pill is-active">全部</button>
+                <button class="filter-pill">已开启</button>
+                <button class="filter-pill">已关闭</button>
+              </div>
+            </div>
+            <button class="btn-primary">＋ 新建</button>
+          </div>
+
+          <div class="widget-body">
+            <div class="card-list">
+              <article class="alarm-card is-on">
+                <div>
+                  <div class="alarm-time">07:30</div>
+                  <div class="alarm-label">晨间拉伸与喝水</div>
+                  <div class="alarm-meta">
+                    <span class="alarm-day is-on">一</span><span class="alarm-day is-on">二</span>
+                    <span class="alarm-day is-on">三</span><span class="alarm-day is-on">四</span>
+                    <span class="alarm-day is-on">五</span>
+                    <span class="alarm-day">六</span><span class="alarm-day">日</span>
+                    <span class="alarm-tag">每日</span>
+                  </div>
+                </div>
+                <label class="switch" title="开启/关闭该提醒">
+                  <input type="checkbox" checked aria-label="开启提醒 晨间拉伸与喝水">
+                  <span class="switch-track"></span><span class="switch-thumb"></span>
+                </label>
+              </article>
+
+              <article class="alarm-card is-on">
+                <div>
+                  <div class="alarm-time">10:00</div>
+                  <div class="alarm-label">周会前整理进度</div>
+                  <div class="alarm-meta">
+                    <span class="alarm-day is-on">一</span><span class="alarm-day is-on">二</span>
+                    <span class="alarm-day is-on">三</span><span class="alarm-day is-on">四</span>
+                    <span class="alarm-day is-on">五</span>
+                    <span class="alarm-tag">工作日</span>
+                  </div>
+                </div>
+                <label class="switch" title="开启/关闭该提醒">
+                  <input type="checkbox" checked aria-label="开启提醒 周会前整理进度">
+                  <span class="switch-track"></span><span class="switch-thumb"></span>
+                </label>
+              </article>
+
+              <article class="alarm-card is-on">
+                <div>
+                  <div class="alarm-time">22:30</div>
+                  <div class="alarm-label">下班前写今日待办</div>
+                  <div class="alarm-meta">
+                    <span class="alarm-day is-on">一</span><span class="alarm-day is-on">二</span>
+                    <span class="alarm-day is-on">三</span><span class="alarm-day is-on">四</span>
+                    <span class="alarm-day is-on">五</span>
+                    <span class="alarm-day is-on">六</span><span class="alarm-day is-on">日</span>
+                    <span class="alarm-tag">每日</span>
+                  </div>
+                </div>
+                <label class="switch" title="开启/关闭该提醒">
+                  <input type="checkbox" checked aria-label="开启提醒 下班前写今日待办">
+                  <span class="switch-track"></span><span class="switch-thumb"></span>
+                </label>
+              </article>
+
+              <article class="alarm-card is-off">
+                <div>
+                  <div class="alarm-time">15:45</div>
+                  <div class="alarm-label">下午茶休息</div>
+                  <div class="alarm-meta"><span class="alarm-tag">仅一次 · 12月8日</span></div>
+                </div>
+                <label class="switch" title="开启/关闭该提醒">
+                  <input type="checkbox" aria-label="开启提醒 下午茶休息">
+                  <span class="switch-track"></span><span class="switch-thumb"></span>
+                </label>
+              </article>
+            </div>
+
+            <div class="alarm-next">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span>下一个提醒：<b>明天 07:30</b> · 晨间拉伸与喝水</span>
+            </div>
+          </div>
+
+          <footer class="widget-footer">到点后弹出 Windows 系统通知 · 开关可临时暂停</footer>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <div class="toast-stage">
+    <p class="toast-caption">到点后的系统通知 <span>（Windows 右下角通知中心）</span></p>
+    <div class="win-toast">
+      <div class="win-toast-app"><i></i><b>桌面小贴士</b><time>07:30</time></div>
+      <div style="grid-column: 2">
+        <h4>晨间拉伸与喝水</h4>
+        <p>该起床活动一下了 · 每日提醒</p>
+        <div class="win-toast-actions"><span>稍后提醒</span><span>知道了</span></div>
+      </div>
+    </div>
+  </div>
+<script>
+  const q = new URLSearchParams(location.search);
+  if (q.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+  if (q.get('w') === '360') { document.body.classList.add('viewport-360'); document.body.style.maxWidth = '360px'; }
+  if (q.get('frame') === '1') { document.body.classList.add('device-frame'); if (q.get('theme') === 'light') document.body.setAttribute('data-frame-light', '1'); }
+  if (q.get('split') === '1') document.body.classList.add('split-mode');
+  if (q.get('compact') === '1') document.body.classList.add('compact-mode');
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>380x570 device frame</title>
+<style>
+  body { margin:0; padding:16px; background:#2b2b30; display:flex; flex-wrap:wrap; gap:18px; align-items:flex-start; }
+  figure { margin:0; }
+  figcaption { color:#cbd5e1; font:11px/1.6 "Microsoft YaHei UI", system-ui, sans-serif; }
+  iframe { width:380px; height:570px; border:0; border-radius:12px; overflow:hidden; display:block;
+    box-shadow:0 10px 30px rgba(0,0,0,.5); background:transparent; }
+</style></head>
+<body>
+  <figure><figcaption>深色 · 380 × 570</figcaption><iframe src="reminder-preview.html?frame=1"></iframe></figure>
+  <figure class="f-light"><figcaption>浅色 · 380 × 570</figcaption>
+    <iframe src="reminder-preview.html?frame=1&theme=light"></iframe></figure>
+<figure><figcaption>最小宽 360 × 380</figcaption><iframe style="width:360px;height:380px" src="reminder-preview.html?w=360&frame=1"></iframe></figure>
+  <figure class="f-light"><figcaption>最小宽 360 × 380（浅色）</figcaption><iframe style="width:360px;height:380px" src="reminder-preview.html?w=360&frame=1&theme=light"></iframe></figure>
+</body></html>

@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<title>桌面小贴士 — 「每月」周期提醒界面稿</title>
+<link rel="stylesheet" href="../styles/theme-tokens.css" />
+<link rel="stylesheet" href="../styles/components.css" />
+<link rel="stylesheet" href="../app/src/desktop.css" />
+<style>
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: flex-start; justify-content: center;
+    gap: 40px; padding: 26px;
+    background: radial-gradient(circle at 30% 30%, #5aa9ff 0%, #c7e0fb 45%, #dbeafe 100%);
+    font-family: var(--font-sans); color: #1a202c;
+  }
+  @media (max-width: 420px) {
+    body { padding: 0; display: block; }
+    .app-shell { border-radius: 0; box-shadow: none; }
+    .spec-col { display: none; }
+  }
+  body.device-frame .sticky-widget,
+  body.device-frame .alarm-card,
+  body.device-frame .todo-card,
+  body.device-frame .input-box { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body.device-frame .sticky-widget { background: var(--panel-solid); }
+  body.device-frame .alarm-card { background: var(--surface-card); }
+
+  .app-shell {
+    width: 100%; max-width: 380px; height: 570px; flex: none; border-radius: var(--radius-window);
+    overflow: hidden; box-shadow: var(--shadow-window); position: relative;
+  }
+  .spec-col { width: 520px; max-width: 100%; color: #1f2937; }
+  .spec-col h1 { font-size: 20px; margin: 0 0 4px; }
+  .spec-col h2 { font-size: 14.5px; margin: 22px 0 6px; color: #0f172a; }
+  .spec-col p, .spec-col li { font-size: 12.5px; line-height: 1.65; color: #334155; }
+  .spec-col ul { margin: 4px 0; padding-left: 18px; }
+  .spec-col code { font-family: var(--font-mono); font-size: 11.5px; background: rgba(255,255,255,.7);
+    padding: 1px 5px; border-radius: 4px; }
+  .spec-card { background: rgba(255,255,255,.82); border: 1px solid rgba(15,23,42,.10);
+    border-radius: 10px; padding: 12px 14px; margin-top: 10px; box-shadow: 0 4px 12px rgba(15,23,42,.08); }
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .spec-table th, .spec-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(15,23,42,.10); vertical-align: top; }
+  .spec-table th { color: #0f172a; font-weight: 600; background: rgba(15,23,42,.04); }
+
+  /* ===== 提醒页签（复用现有样式） ===== */
+  .reminder-toolbar { display: flex; align-items: center; gap: 8px; padding: 0 14px 10px; }
+  .reminder-toolbar .filter-row { flex: 1; min-width: 0; }
+
+  /* ===== 月度选择器（新增样式提案） ===== */
+  .month-picker {
+    display: grid; grid-template-columns: repeat(7, 34px); gap: 5px;
+    justify-content: center;
+  }
+  /* 「月末」独占一行：放在网格之外，避免被误读成「32 号」 */
+  .month-end-row { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
+  .month-end-row .month-end {
+    width: 268px; height: 34px; flex: none; gap: 7px;
+  }
+  .month-end-row .month-end .month-end-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .75;
+  }
+  .month-day {
+    appearance: none; border: 1px solid var(--border-subtle); background: var(--surface-pill);
+    color: var(--text-secondary); font-family: inherit; font-size: 13.5px; font-weight: 600;
+    width: 34px; height: 34px; border-radius: 9px; cursor: pointer; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background .14s ease, color .14s ease, border-color .14s ease;
+  }
+  .month-day:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .month-day.is-on {
+    background: var(--accent-primary); border-color: var(--accent-primary); color: var(--accent-primary-fg);
+  }
+  [data-theme="dark"] .month-day.is-on:not(.month-end) { color: #1a202c; }
+  [data-theme="light"] .month-day.is-on:not(.month-end) { color: #fff8da; }
+  .month-end {
+    border-style: dashed; border-color: var(--border-strong); color: var(--text-secondary);
+    font-size: 13px; font-weight: 600; letter-spacing: .5px;
+  }
+  /* 「月末」选中后仍保留虚线描边 + 软底色，与具体几号的实心选中态区分开 */
+  /* 「月末」选中态：软底 + 强调色描边，视觉权重低于具体几号的实心块 */
+  .month-end.is-on {
+    background: var(--accent-soft); border-color: var(--accent-primary);
+    border-style: dashed; color: var(--text-primary);
+  }
+  [data-theme="dark"] .month-end.is-on { color: #ffe34f; }
+  [data-theme="light"] .month-end.is-on { color: #332812; }
+
+  .quick-pick { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .picker-hint { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-muted); }
+  .picker-hint.is-warn { color: var(--prio-amber-bar); }
+
+  /* 卡片上的日期胶囊 */
+  .alarm-date {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 19px; height: 19px; padding: 0;
+    border-radius: 5px; font-size: 11px; font-weight: 600;
+    background: var(--surface-pill); color: var(--text-muted);
+  }
+  .alarm-date.is-on { background: var(--accent-primary); color: #1a202c; }
+  [data-theme="light"] .alarm-date.is-on { color: #fff8da; }
+  .alarm-date.is-end {
+    background: var(--surface-pill); color: var(--text-secondary);
+    border: 1px dashed var(--border-strong);
+  }
+
+  .field > .field-label { font-weight: 600; }
+  .field-note { font-weight: 400; font-size: 11.5px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sticky-widget" aria-label="Windows 桌面小贴士">
+      <div class="full-window">
+        <header class="widget-header">
+          <nav class="tab-group" role="tablist">
+            <button class="tab-btn" role="tab">待办</button>
+            <button class="tab-btn" role="tab">提示词</button>
+            <button class="tab-btn" role="tab">网址</button>
+            <button class="tab-btn" role="tab">常用指令</button>
+            <button class="tab-btn" role="tab">启动</button>
+            <button class="tab-btn is-active" role="tab" aria-selected="true">提醒</button>
+          </nav>
+          <span class="drag-space"></span>
+          <div class="header-actions">
+            <button class="icon-btn" title="搜索">🔍</button>
+            <button class="icon-btn is-pinned" title="置顶窗口">📌</button>
+            <button class="icon-btn" title="透明度">👁</button>
+            <button class="icon-btn" title="设置">⚙</button>
+          </div>
+        </header>
+
+        <section class="reminder-pane pane" aria-label="提醒">
+          <div class="reminder-toolbar">
+            <div class="filter-row"><div class="filter-pills">
+              <button class="filter-pill is-active">全部</button>
+              <button class="filter-pill">已开启</button>
+              <button class="filter-pill">已关闭</button>
+            </div></div>
+            <button class="btn-primary" id="btn-new">＋ 新建</button>
+          </div>
+
+          <div class="widget-body">
+            <div class="card-list" id="card-list">
+              <article class="alarm-card is-on">
+                <div class="alarm-main">
+                  <div class="alarm-time">09:30</div>
+                  <div class="alarm-label">月度结算提醒</div>
+                  <div class="alarm-meta">
+                    <span class="alarm-date is-on">1</span>
+                    <span class="alarm-date is-on">15</span>
+                    <span class="alarm-date is-end">末</span>
+                    <span class="alarm-tag">每月</span>
+                  </div>
+                </div>
+                <div class="alarm-actions">
+                  <button class="action-icon-btn" title="编辑"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>
+                  <label class="switch"><input type="checkbox" checked><span class="switch-track"></span><span class="switch-thumb"></span></label>
+                </div>
+              </article>
+
+              <article class="alarm-card is-on">
+                <div class="alarm-main">
+                  <div class="alarm-time">10:00</div>
+                  <div class="alarm-label">月末对账</div>
+                  <div class="alarm-meta">
+                    <span class="alarm-date is-end">末</span>
+                    <span class="alarm-tag">每月</span>
+                  </div>
+                </div>
+                <div class="alarm-actions">
+                  <button class="action-icon-btn" title="编辑"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>
+                  <label class="switch"><input type="checkbox" checked><span class="switch-track"></span><span class="switch-thumb"></span></label>
+                </div>
+              </article>
+
+              <article class="alarm-card is-off">
+                <div class="alarm-main">
+                  <div class="alarm-time">07:30</div>
+                  <div class="alarm-label">晨间拉伸与喝水</div>
+                  <div class="alarm-meta">
+                    <span class="alarm-day is-on">一</span><span class="alarm-day is-on">二</span>
+                    <span class="alarm-day is-on">三</span><span class="alarm-day is-on">四</span>
+                    <span class="alarm-day is-on">五</span><span class="alarm-day">六</span><span class="alarm-day">日</span>
+                    <span class="alarm-tag">工作日</span>
+                  </div>
+                </div>
+                <div class="alarm-actions">
+                  <button class="action-icon-btn" title="编辑"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>
+                  <label class="switch"><input type="checkbox"><span class="switch-track"></span><span class="switch-thumb"></span></label>
+                </div>
+              </article>
+            </div>
+
+            <div class="alarm-next">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span id="next-line">下一个提醒：<b>—</b></span>
+            </div>
+          </div>
+
+          <footer class="widget-footer">到点后弹出 Windows 系统通知 · 开关可临时暂停</footer>
+        </section>
+      </div>
+  <!-- ===== 编辑抽屉（与真实实现同结构） ===== -->
+  <div class="overlay" id="overlay" hidden>
+    <form class="drawer" role="dialog" aria-modal="true" aria-label="编辑提醒" onsubmit="return save(event)">
+      <header class="drawer-header">
+        <h2 id="drawer-title">新建提醒</h2>
+        <button type="button" class="icon-btn" aria-label="关闭编辑" onclick="closeDrawer()">✕</button>
+      </header>
+      <div class="drawer-body">
+        <label class="field">提醒名称
+          <input id="f-label" value="月度结算提醒" maxlength="60" placeholder="例如：月度结算提醒">
+        </label>
+        <label class="field">触发时间
+          <input id="f-time" type="time" value="09:30">
+        </label>
+        <div class="field">
+          <span class="field-label">重复方式</span>
+          <div class="repeat-row" id="repeat-row">
+            <button type="button" class="filter-pill" data-repeat="daily">每天</button>
+            <button type="button" class="filter-pill is-active" data-repeat="monthly">每月</button>
+            <button type="button" class="filter-pill" data-repeat="once">仅一次</button>
+          </div>
+        </div>
+
+        <!-- 每天：星期多选 -->
+        <div class="field" id="pane-daily" hidden>
+          <span class="field-label">重复星期</span>
+          <div class="day-picker">
+            <button type="button" class="alarm-day is-on">一</button><button type="button" class="alarm-day is-on">二</button>
+            <button type="button" class="alarm-day is-on">三</button><button type="button" class="alarm-day is-on">四</button>
+            <button type="button" class="alarm-day is-on">五</button><button type="button" class="alarm-day">六</button>
+            <button type="button" class="alarm-day">日</button>
+          </div>
+        </div>
+
+        <!-- 每月：几号多选 + 月末 -->
+        <div class="field" id="pane-monthly">
+          <span class="field-label">每月几号 <span class="field-note">（可多选）</span></span>
+          <p class="picker-hint" id="picker-hint"></p>
+          <div class="month-picker" id="month-picker"></div>
+          <div class="month-end-row" id="month-end-row"></div>
+          <div class="quick-pick">
+            <button type="button" class="filter-pill" data-quick="1">每月 1 号</button>
+            <button type="button" class="filter-pill" data-quick="15">每月中旬</button>
+            <button type="button" class="filter-pill" data-quick="end">月末</button>
+            <button type="button" class="filter-pill" data-quick="clear">清空</button>
+          </div>
+        </div>
+
+        <!-- 仅一次：日期 -->
+        <label class="field" id="pane-once" hidden>触发日期
+          <input type="date" value="2026-12-20">
+        </label>
+
+        <label class="setting-line">启用该提醒<input class="todo-checkbox" type="checkbox" checked></label>
+      </div>
+      <p class="form-error" id="form-error" hidden></p>
+      <div class="drawer-actions">
+        <button type="button" class="secondary-btn" onclick="closeDrawer()">取消</button>
+        <button class="btn-primary">保存</button>
+      </div>
+    </form>
+  </div>
+
+    </aside>
+  </div>
+
+  <div class="spec-col">
+    <h1>「每月」周期提醒 — 界面与交互稿</h1>
+    <p>在现有「每天 / 仅一次」两种重复方式上新增 <b>每月</b>，支持每月多选几号，并提供独立的「月末」语义。</p>
+
+    <div class="spec-card">
+      <h2 style="margin-top:0">1. 抽屉内的三态切换</h2>
+      <p>「重复方式」胶囊由两项扩为三项：<b>每天 / 每月 / 仅一次</b>。切换即替换下方选择区。</p>
+      <p><b>实测高度</b>：每天 42px / 每月 320px / 仅一次 58px。切换到「每月」时抽屉内容变长约 280px，
+      在 380×570 下 <code>.drawer-body</code> 出现约 100px 滚动（scrollHeight 555 / clientHeight 456），
+      但底部「取消 / 保存」固定可见，不会被推出视口。</p>
+      <p>为控制滚动量，<b>短月黄字警告放在网格上方</b>——否则选中 31 号时用户看不到任何提示。</p>
+      <ul>
+        <li><b>每天</b>：沿用星期多选（一~日 7 个胶囊）。</li>
+        <li><b>每月</b>：日期网格多选 + 「月末」选项。</li>
+        <li><b>仅一次</b>：日期输入框。</li>
+      </ul>
+    </div>
+
+    <div class="spec-card">
+      <h2 style="margin-top:0">2. 月度选择器</h2>
+      <ul>
+        <li><b>网格</b>：7 列排布 1~31 号（末行只占 3 格），格子为 <b>34×34px 圆角方形</b>；点击切换选中，选中态为强调色实心。</li>
+        <li><b>月末</b>：<b>不放进网格</b>，独占网格下方一行（同宽 268px 横条）。放在 31 号右边会被读成「32 号」。
+        始终虚线描边，与具体几号的实心块区分开。</li>
+        <li><b>快捷选择</b>：每月 1 号 / 每月中旬 / 月末 / 清空，覆盖高频场景，避免 31 宫格盲选。
+        前三项是<b>叠加</b>语义（点「每月 1 号」是加选 1 号，不清掉已有选择），只有「清空」会清空全部。</li>
+        <li><b>提示行</b>：常态提示「已选 N 个日期」；当选到 29/30/31 时追加黄字说明短月会跳过。</li>
+        <li><b>校验</b>：一个日期都没选时保存报错「请至少选择一个日期」。</li>
+      </ul>
+    </div>
+
+    <div class="spec-card">
+      <h2 style="margin-top:0">3. 列表回显</h2>
+      <ul>
+        <li>月度提醒的 meta 行用<b>日期胶囊</b>（<code>1</code> <code>15</code> <code>末</code>）+ 标签「每月」。</li>
+        <li>「末」用虚线描边胶囊表示，语义上不等于任何具体几号。</li>
+        <li>底部「下一个提醒」对月度提醒显示<b>日期</b>：同月内显示「12月25日」，跨月显示「下月1日」。</li>
+      </ul>
+    </div>
+
+    <div class="spec-card">
+      <h2 style="margin-top:0">4. 短月与月末规则</h2>
+      <table class="spec-table">
+        <tr><th>选择</th><th>2 月（28/29 天）</th><th>4 月（30 天）</th><th>大月（31 天）</th></tr>
+        <tr><td>15 号</td><td>2/15 触发</td><td>4/15 触发</td><td>触发</td></tr>
+        <tr><td>31 号</td><td>2 月跳过</td><td>4 月跳过</td><td>触发</td></tr>
+        <tr><td>月末</td><td>2/28 或 2/29</td><td>4/30</td><td>月末</td></tr>
+        <tr><td>31 号 + 月末</td><td colspan="3">同一月内 31 号与月末是同一天，<b>只提醒一次</b></td></tr>
+      </table>
+      <p style="margin-top:8px">核心实现口径：<b>按真实日历逐日匹配</b>——遍历日期时天然跳过不存在的 29/30/31，「月末」= 该月最后一天。</p>
+    </div>
+
+    <div class="spec-card">
+      <h2 style="margin-top:0">5. 建议的数据模型（待实现时落地）</h2>
+      <table class="spec-table">
+        <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+        <tr><td>repeat</td><td>'daily' | 'monthly' | 'once'</td><td>新增 monthly</td></tr>
+        <tr><td>monthDays</td><td>number[]</td><td>1~31，空数组表示仅「月末」</td></tr>
+        <tr><td>monthEnd</td><td>boolean</td><td>是否包含「月末」</td></tr>
+      </table>
+      <p style="margin-top:8px">旧数据缺这两个字段时按「每月 = 无」处理，<code>repeat</code> 非 monthly 的老提醒行为完全不变。</p>
+    </div>
+  </div>
+
+<script>
+const q = new URLSearchParams(location.search);
+if (q.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+if (q.get('frame') === '1') document.body.classList.add('device-frame');
+
+const state = { repeat: 'monthly', days: new Set([1, 15]), end: true };
+
+function daysInMonth(y, m) { return new Date(y, m + 1, 0).getDate(); }
+
+function buildPicker() {
+  const wrap = document.getElementById('month-picker');
+  wrap.innerHTML = '';
+  for (let d = 1; d <= 31; d++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'month-day' + (state.days.has(d) ? ' is-on' : '');
+    b.textContent = String(d);
+    b.setAttribute('aria-pressed', state.days.has(d) ? 'true' : 'false');
+    b.setAttribute('aria-label', d + ' 号');
+    b.onclick = () => { state.days.has(d) ? state.days.delete(d) : state.days.add(d); sync(); };
+    wrap.appendChild(b);
+  }
+  const end = document.createElement('button');
+  end.type = 'button';
+  end.className = 'month-day month-end' + (state.end ? ' is-on' : '');
+  end.innerHTML = '<span class="month-end-dot"></span>月末';
+  end.title = '每月最后一天';
+  end.setAttribute('aria-label', '每月最后一天');
+  end.setAttribute('aria-pressed', state.end ? 'true' : 'false');
+  end.onclick = () => { state.end = !state.end; sync(); };
+  const row = document.getElementById('month-end-row');
+  row.innerHTML = '';
+  row.appendChild(end);
+}
+
+function sync() {
+  buildPicker();
+  // 提示行
+  const hint = document.getElementById('picker-hint');
+  const n = state.days.size;
+  const hasLong = [...state.days].some(d => d >= 29);
+  let text = n === 0 && !state.end ? '尚未选择任何日期' : '已选 ' + (n + (state.end ? 1 : 0)) + ' 个日期';
+  if (state.end) text += ' · 「末」= 每月最后一天';
+  if (hasLong) text += ' · 29/30/31 号在没有该日期的月份（如 2 月）会跳过，需要每月最后一天请另选「月末」';
+  hint.textContent = text;
+  hint.classList.toggle('is-warn', hasLong);
+  // 下一次触发
+  document.getElementById('next-line').innerHTML = '下一个提醒：<b>' + nextText() + '</b>';
+  // 卡片回显
+  const meta = document.querySelector('#card-list .alarm-card .alarm-meta');
+  if (meta) {
+    meta.innerHTML = '';
+    [...state.days].sort((a, b) => a - b).forEach(d => {
+      const s = document.createElement('span'); s.className = 'alarm-date is-on'; s.textContent = d; meta.appendChild(s);
+    });
+    if (state.end) { const s = document.createElement('span'); s.className = 'alarm-date is-end'; s.textContent = '末'; meta.appendChild(s); }
+    const t = document.createElement('span'); t.className = 'alarm-tag'; t.textContent = '每月'; meta.appendChild(t);
+  }
+}
+
+// 与 Rust 侧同口径的下一次触发计算：遍历真实日历逐日匹配
+function nextText() {
+  const time = document.getElementById('f-time').value || '09:30';
+  const now = new Date();
+  for (let i = 0; i <= 400; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const day = d.getDate();
+    const last = d.getDate() === daysInMonth(d.getFullYear(), d.getMonth());
+    const hit = state.days.has(day) || (state.end && last);
+    if (!hit) continue;
+    const slot = new Date(d.getFullYear(), d.getMonth(), d.getDate(),
+      Number(time.slice(0, 2)), Number(time.slice(3, 5)));
+    if (slot <= now) continue;
+    let label;
+    if (i === 0) label = '今天';
+    else if (i === 1) label = '明天';
+    else if (d.getFullYear() !== now.getFullYear()) label = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + day + '日';
+    else if (d.getMonth() !== now.getMonth()) label = '下月' + day + '日';
+    else label = (d.getMonth() + 1) + '月' + day + '日';
+    return label + ' ' + time;
+  }
+  return '—';
+}
+
+function setRepeat(repeat) {
+  state.repeat = repeat;
+  document.querySelectorAll('#repeat-row .filter-pill').forEach(btn =>
+    btn.classList.toggle('is-active', btn.dataset.repeat === repeat));
+  document.getElementById('pane-daily').hidden = repeat !== 'daily';
+  document.getElementById('pane-monthly').hidden = repeat !== 'monthly';
+  document.getElementById('pane-once').hidden = repeat !== 'once';
+}
+
+function openDrawer() {
+  document.getElementById('overlay').hidden = false;
+  document.getElementById('drawer-title').textContent = '新建提醒';
+  setRepeat(state.repeat); sync();
+}
+function closeDrawer() { document.getElementById('overlay').hidden = true; }
+function save(event) {
+  event.preventDefault();
+  const err = document.getElementById('form-error');
+  if (state.repeat === 'monthly' && state.days.size === 0 && !state.end) {
+    err.hidden = false; err.textContent = '请至少选择一个日期'; return false;
+  }
+  err.hidden = true;
+  closeDrawer();
+  return false;
+}
+
+document.querySelectorAll('#repeat-row .filter-pill').forEach(btn => btn.onclick = () => setRepeat(btn.dataset.repeat));
+// 快捷选择是「叠加」语义：点「每月 1 号」是加选 1 号，不是把已有选择清掉
+document.querySelectorAll('.quick-pick .filter-pill').forEach(btn => btn.onclick = () => {
+  const kind = btn.dataset.quick;
+  if (kind === 'clear') { state.days.clear(); state.end = false; }
+  else if (kind === 'end') { state.end = true; }
+  else if (kind === '1') { state.days.add(1); }
+  else if (kind === '15') { state.days.add(15); }
+  sync();
+});
+document.getElementById('btn-new').onclick = openDrawer;
+document.getElementById('f-time').oninput = () => sync();
+document.getElementById('overlay').onclick = e => { if (e.target.id === 'overlay') closeDrawer(); };
+
+buildPicker(); sync();
+</script>
+</body>
+</html>
