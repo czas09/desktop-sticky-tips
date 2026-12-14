@@ -10,6 +10,7 @@ export interface Snapshot {
   root: string
   branch: string
   tracking: string
+  main: { label: string, id: string, ahead?: string, behind?: string } | null
   head: string
   changes: string[]
   trees: string

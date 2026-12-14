@@ -191,7 +191,7 @@ export interface AppData {
   commands: SnippetItem[]
   symbolGroups: SymbolGroup[]
   bookmarks: BookmarkItem[]
-  git?: { paths: string[], current: string }
+  git?: { paths: string[], current: string, worktrees?: string[] }
   reminders: ReminderItem[]
   settings: AppSettings
 }

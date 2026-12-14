@@ -13,6 +13,8 @@ const config = defineModel<AppData['git']>()
 const emit = defineEmits<{ notify: [message: string] }>()
 const current = computed(() => config.value?.current ?? '')
 const paths = computed(() => config.value?.paths ?? [])
+const worktrees = computed(() => config.value?.worktrees ?? [])
+const isTree = (path: string) => worktrees.value.includes(path)
 const name = (path: string) => path.split(/[\\/]/).pop() || path
 const view = ref<'refs' | 'settings' | 'graph' | 'trees' | 'detail'>(current.value ? 'graph' : 'settings')
 const repo = shallowRef<Snapshot>()
@@ -86,15 +88,17 @@ async function switchRepo(event: Event) {
   select.value = current.value
   await refresh(path, 200)
 }
-function refresh(path = current.value, limit = count) {
+function refresh(path = current.value, limit = count, worktree = isTree(path)) {
   if (!path) return
   return run(async () => {
-    const data = await invoke<Snapshot>('git_read', { path, count: limit, revision: null })
+    const data = await invoke<Snapshot>('git_read', { path, count: limit, revision: null, worktree })
     if (!alive) return
     const root = paths.value.find(p => p.toLowerCase() === data.root.toLowerCase()) ?? data.root
-    const switching = root !== current.value
+    const switching = root !== current.value || worktree !== isTree(root)
     if (switching) {
-      config.value = { paths: [...new Set([...paths.value, root])], current: root }
+      const tracked = worktrees.value.filter(p => p !== root)
+      if (worktree) tracked.push(root)
+      config.value = { paths: [...new Set([...paths.value, root])], current: root, worktrees: tracked }
       query.value = ''
       offset.value = 0
       selected.value = undefined
@@ -118,18 +122,19 @@ function refresh(path = current.value, limit = count) {
     restoreScroll()
   })
 }
-async function add() {
+async function track(path: string, worktree: boolean) {
+  await refresh(path, 200, worktree)
+  if (!error.value) view.value = 'graph'
+}
+async function add(worktree: boolean) {
   if (!desktopMode) { error.value = '请在桌面版中选择本地 Git 仓库'; return }
-  const path = await open({ directory: true, multiple: false, title: '选择本地 Git 仓库' })
-  if (alive && path) {
-    await refresh(path, 200)
-    if (!error.value) view.value = 'graph'
-  }
+  const path = await open({ directory: true, multiple: false, title: worktree ? '选择工作树目录' : '选择本地 Git 仓库' })
+  if (alive && path) await track(path, worktree)
 }
 function remove(path: string) {
   const rest = paths.value.filter(p => p !== path)
   const changed = path === current.value
-  config.value = { paths: rest, current: changed ? rest[0] ?? '' : current.value }
+  config.value = { paths: rest, worktrees: worktrees.value.filter(p => p !== path), current: changed ? rest[0] ?? '' : current.value }
   error.value = ''
   if (changed) {
     repo.value = undefined
@@ -177,7 +182,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
     <div class="bar">
       <template v-if="view === 'graph'">
         <select :value="current" :disabled="busy" aria-label="切换仓库" :title="current" @change="switchRepo">
-          <option v-for="p in paths" :key="p" :value="p">{{ paths.filter(q => name(q) === name(p)).length > 1 ? p : name(p) }}</option>
+          <option v-for="p in paths" :key="p" :value="p">{{ isTree(p) ? '工作树 · ' : '' }}{{ paths.filter(q => name(q) === name(p)).length > 1 ? p : name(p) }}</option>
         </select>
         <button title="仓库设置" :disabled="busy" @click="view = 'settings'; error = ''"><Settings :size="16"/></button>
       </template>
@@ -189,12 +194,16 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
     </div>
     <div v-if="error || (busy && (!repo || (view === 'detail' && !summary)))" role="status">{{ error || '正在读取本地仓库…' }}</div>
     <div v-if="view === 'settings'" class="scroll">
-      <p>选择本地项目目录，添加后即可切换浏览。移除仅取消收藏，保留磁盘文件。</p>
-      <button class="add" :disabled="busy" @click="add"><FolderPlus :size="16"/> 添加仓库</button>
+      <p>仓库显示全部分支。工作树只显示当前检出版本和 main 的历史。移除追踪会保留磁盘文件。</p>
+      <div class="bar">
+        <button class="add" :disabled="busy" @click="add(false)"><FolderPlus :size="16"/> 添加仓库</button>
+        <button class="add" :disabled="busy" @click="add(true)"><FolderPlus :size="16"/> 追踪工作树</button>
+      </div>
       <div v-for="p in paths" :key="p" class="bar card">
         <button class="grow" :disabled="busy" @click="p === current && repo ? view = 'graph' : refresh(p, 200)">
-          <b>{{ name(p) }} {{ p === current ? ' · 当前' : '' }}</b><small>{{ p }}</small>
+          <b>{{ isTree(p) ? '工作树' : '仓库' }} · {{ name(p) }} {{ p === current ? ' · 当前' : '' }}</b><small>{{ p }}</small>
         </button>
+        <button :disabled="busy" @click="track(p, !isTree(p))">{{ isTree(p) ? '仓库全览' : '追踪工作树' }}</button>
         <button :title="'移除 ' + name(p)" :disabled="busy" @click="remove(p)"><X :size="15"/></button>
       </div>
     </div>
@@ -207,7 +216,11 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
     <div v-if="view === 'trees'" class="scroll">
       <div v-for="t in trees" :key="t.path" class="card">
         <b>{{ t.branch }}</b> · {{ t.head?.slice(0, 8) }}
-        <small>{{ t.path }}</small><button @click="copy(t.path)">复制路径</button>
+        <small>{{ t.path }}</small>
+        <div class="bar">
+          <button :disabled="busy" @click="track(t.path, true)">{{ isTree(t.path) ? '查看工作树' : '追踪工作树' }}</button>
+          <button @click="copy(t.path)">复制路径</button>
+        </div>
       </div>
     </div>
     <GitDetail v-if="view === 'detail' && selected && repo && summary" :commit="selected" :repo="repo" :summary="summary" @copy="copy" />
@@ -218,6 +231,14 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         </button>
         <span title="基于本地上游记录，未联网">{{ repo?.tracking.replace('+','↑').replace('-','↓') }}</span>
         <button @click="view = 'trees'">{{ trees.length }} 工作树</button>
+      </div>
+      <div v-if="isTree(current)" class="comparison">
+        <template v-if="repo?.main">
+          <b :title="repo.main.id">{{ repo.main.label }} · {{ repo.main.id.slice(0, 8) }}</b>
+          <span v-if="repo.main.ahead != null">当前领先 {{ repo.main.ahead }} · 落后 {{ repo.main.behind }}</span>
+          <span v-else>暂无法比较</span>
+        </template>
+        <span v-else>本地未找到 main 或 origin/main</span>
       </div>
       <div class="bar">
         <input v-model="query" type="search" placeholder="搜索已加载的提交、作者、分支或标签" @keydown.enter="findNext">
@@ -265,6 +286,7 @@ button.grow { display:block;text-align:left;white-space:normal }
 button.reference { display:flex;text-align:left }
 .card,.add { width:100%;margin:7px 0;background:var(--surface-card);padding:9px;border-radius:11px }
 .add { background:var(--accent-fill);color:var(--accent-primary-fg);font-weight:600 }
+.comparison { display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:7px;background:var(--accent-soft);border-radius:9px;font-size:12px }
 .summary { padding-left:5px }
 .summary button,.card button,.row { background:transparent;border:none }
 .row { width:100%;height:52px;padding:0 5px;text-align:left;gap:4px }
