@@ -93,7 +93,7 @@ function submit() {
       <div v-if="current && action === 'add'" class="symbol-grid">
         <button v-for="entry in current.entries" :key="entry.value" class="symbol-key" type="button"
           :aria-label="`删除 ${entry.label}`" :title="`删除 ${entry.label}`" @click="removeEntry(entry)">
-          <span :style="{ color: entry.starColor }">{{ entry.starColor ? '★' : entry.value }}</span><X class="key-mark" :size="12" />
+          <span :class="{ circle: entry.circleColor }" :style="{ color: entry.starColor ?? entry.circleColor }">{{ entry.starColor ? '★' : entry.value }}</span><X class="key-mark" :size="12" />
         </button>
       </div>
     </div>
@@ -104,8 +104,8 @@ function submit() {
         <p v-if="!group.entries.length">暂无字符</p>
         <div class="symbol-grid">
           <button v-for="entry in group.entries" :key="entry.value" type="button" class="symbol-key"
-            :aria-label="`复制 ${entry.label}`" :title="entry.starColor ? `${entry.label}（纯文本：${entry.value}）` : entry.label" @click="emit('copy', entry)">
-            <span :style="{ color: entry.starColor }">{{ entry.starColor ? '★' : entry.value }}</span>
+            :aria-label="`复制 ${entry.label}`" :title="entry.starColor || entry.circleColor ? `${entry.label}（纯文本：${entry.value}）` : entry.label" @click="emit('copy', entry)">
+            <span :class="{ circle: entry.circleColor }" :style="{ color: entry.starColor ?? entry.circleColor }">{{ entry.starColor ? '★' : entry.value }}</span>
             <Check v-if="copied.has(entry.value)" class="key-mark" :size="12" aria-label="已复制" />
           </button>
         </div>
@@ -129,6 +129,10 @@ h2 { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
   background: var(--surface-card); color: var(--text-primary); font-size: 21px; cursor: pointer;
 }
 .symbol-key span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.symbol-key .circle {
+  width: 23px; height: 23px; margin: auto; border: 2px solid black; border-radius: 50%;
+  background: currentColor; font-size: 0; box-sizing: border-box;
+}
 .symbol-key:hover { background: var(--surface-card-hover); border-color: var(--border-strong); }
 .key-mark { position: absolute; top: 3px; right: 3px; color: var(--accent-primary); }
 </style>

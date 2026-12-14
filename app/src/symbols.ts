@@ -2,11 +2,25 @@ export interface SymbolEntry {
   value: string
   label: string
   starColor?: string
+  circleColor?: string
 }
 export interface SymbolGroup {
+  defaultsVersion?: number
   id: string
   title: string
   entries: SymbolEntry[]
+}
+
+export function withSymbolDefaults(groups: SymbolGroup[]): SymbolGroup[] {
+  const emoji = groups.find(group => group.id === 'emoji')
+  if (emoji && !emoji.defaultsVersion) {
+    emoji.defaultsVersion = 1
+    const white = emoji.entries.findIndex(entry => entry.value === '⚪')
+    if (!emoji.entries.some(entry => entry.value === '⬤')) {
+      emoji.entries.splice(white < 0 ? emoji.entries.length : white, 0, { value: '⬤', label: '浅灰色圆圈', circleColor: '#bdbdbd' })
+    }
+  }
+  return groups
 }
 
 export function defaultSymbolGroups(): SymbolGroup[] {
@@ -18,12 +32,12 @@ export function defaultSymbolGroups(): SymbolGroup[] {
   ]) {
     stars.push({ value: `${circle}★`, label: `${name}色五角星`, starColor: color })
   }
-  return [
+  return withSymbolDefaults([
     { id: 'emoji', title: 'Emoji', entries: entries([
       ['🔴', '红色圆圈'], ['🟠', '橙色圆圈'], ['🟡', '黄色圆圈'], ['🟢', '绿色圆圈'], ['🔵', '蓝色圆圈'],
       ['🟣', '紫色圆圈'], ['🟤', '棕色圆圈'], ['⚫', '黑色圆圈'], ['⚪', '白色圆圈'], ['🤔', '思考'],
     ]) },
     { id: 'letters', title: '字母', entries: entries([['T', '大写 T'], ['t', '小写 t'], ['Y', '大写 Y'], ['y', '小写 y']]) },
     { id: 'stars', title: '五角星', entries: stars },
-  ]
+  ])
 }

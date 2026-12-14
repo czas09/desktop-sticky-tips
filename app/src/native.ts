@@ -6,7 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { sendNotification } from '@tauri-apps/plugin-notification'
 import type { AppData, AppSettings, ReminderItem } from './model'
 
-import { defaultSymbolGroups } from './symbols'
+import { defaultSymbolGroups, withSymbolDefaults } from './symbols'
 
 const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
@@ -20,7 +20,7 @@ export type LaunchOutcome = { url: string, started: boolean }
 type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands' | 'reminders' | 'symbolGroups'> & Partial<Pick<AppData, 'commands' | 'reminders' | 'symbolGroups'>>) | null }
 
 function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
-  return { dataDir, data: data ? { ...data, commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups: data.symbolGroups ?? defaultSymbolGroups() } : null }
+  return { dataDir, data: data ? { ...data, commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups: data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups() } : null }
 }
 
 export const load = async (): Promise<Snapshot> => normalizeSnapshot(desktop
@@ -42,10 +42,10 @@ export const showWindow = () => invoke('show_window')
 export const hide = () => desktop ? invoke('hide_window') : Promise.resolve()
 export const dragWindow = () => desktop ? getCurrentWindow().startDragging() : Promise.resolve()
 export const clipboardRead = () => desktop ? readText() : navigator.clipboard.readText()
-export async function clipboardWrite(text: string, starColor?: string) {
+export async function clipboardWrite(text: string, color?: string) {
   const write = async () => {
-    if (starColor && /^#[0-9a-f]{6}$/i.test(starColor)) {
-      const html = `<span style="color: ${starColor}">★</span>`
+    if (color && /^#[0-9a-f]{6}$/i.test(color)) {
+      const html = `<span style="color: ${color}">${text === '⬤' ? '⬤' : '★'}</span>`
       if (desktop) return writeHtml(html, text)
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
         return navigator.clipboard.write([new ClipboardItem({

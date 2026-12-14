@@ -227,8 +227,8 @@ async function copy(item: Item, shift: boolean, kind: CopyPanelKind) {
   dialogError.value = ''
   fill.value = { item, keys, values: Object.create(null) }
 }
-async function performCopy(text: string, item?: Item, starColor?: string) {
-  try { await clipboardWrite(text, starColor) }
+async function performCopy(text: string, item?: Item, color?: string) {
+  try { await clipboardWrite(text, color) }
   catch { showToast('剪贴板暂不可用，请再试一次'); return false }
   if (item && 'useCount' in item) item.useCount++
   const key = item?.id ?? text
@@ -414,7 +414,7 @@ async function toggleCompact() {
         <LaunchPanel v-show="wide ? rightPanel === 'launch' : active === 'launch'" />
         <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="wide ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
-        <SymbolPanel v-show="wide ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor)" />
+        <SymbolPanel v-show="wide ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
