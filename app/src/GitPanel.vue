@@ -98,7 +98,7 @@ function refresh(path = current.value, limit = count, worktree = isTree(path)) {
     if (switching) {
       const tracked = worktrees.value.filter(p => p !== root)
       if (worktree) tracked.push(root)
-      config.value = { paths: [...new Set([...paths.value, root])], current: root, worktrees: tracked }
+      config.value = { ...config.value, paths: [...new Set([...paths.value, root])], current: root, worktrees: tracked }
       query.value = ''
       offset.value = 0
       selected.value = undefined
@@ -134,7 +134,7 @@ async function add(worktree: boolean) {
 function remove(path: string) {
   const rest = paths.value.filter(p => p !== path)
   const changed = path === current.value
-  config.value = { paths: rest, worktrees: worktrees.value.filter(p => p !== path), current: changed ? rest[0] ?? '' : current.value }
+  config.value = { ...config.value, paths: rest, worktrees: worktrees.value.filter(p => p !== path), current: changed ? rest[0] ?? '' : current.value }
   error.value = ''
   if (changed) {
     repo.value = undefined
@@ -162,14 +162,45 @@ function restoreScroll() {
   offset.value = list.value.scrollTop
 }
 watch([() => props.visible, view], restoreScroll, { flush: 'post' })
-let initialized = false
+const syncMinutes = computed(() => config.value?.syncMinutes ?? 20)
+const syncing = ref(false)
+const syncStatus = ref<Record<string, string>>({})
+function changeInterval(event: Event) {
+  const input = event.target as HTMLInputElement
+  const minutes = input.valueAsNumber
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+    input.value = String(syncMinutes.value)
+    emit('notify', '请输入 0 到 1440 的整数')
+    return
+  }
+  config.value = { paths: paths.value, current: current.value, ...config.value, syncMinutes: minutes }
+}
+async function syncMain() {
+  if (!desktopMode || syncing.value || !paths.value.length) return
+  syncing.value = true
+  const targets = [...paths.value]
+  try {
+    const results = await invoke<Record<string, string>>('git_sync_main', { paths: targets })
+    if (!alive) return
+    const time = new Date().toLocaleTimeString()
+    syncStatus.value = Object.fromEntries(targets.map(p => [p, results[p] || time + ' 已同步']))
+    if (results[current.value] === '' && props.visible && view.value !== 'detail') await refresh()
+  } catch {
+    syncStatus.value = Object.fromEntries(targets.map(p => [p, '同步任务失败']))
+  } finally {
+    syncing.value = false
+  }
+}
+watch([syncMinutes, () => paths.value.length > 0], ([minutes, enabled], _, cleanup) => {
+  if (!desktopMode || !enabled || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return
+  const id = window.setInterval(syncMain, minutes * 60000)
+  cleanup(() => clearInterval(id))
+}, { immediate: true })
+
 watch(() => props.visible, visible => {
   clearInterval(timer)
   if (!visible || !desktopMode) return
-  if (!initialized) {
-    initialized = true
-    void refresh()
-  }
+  if (view.value !== 'settings') void refresh()
   timer = window.setInterval(() => {
     if (!document.hidden && view.value !== 'settings') void refresh()
   }, 5 * 60 * 1000)
@@ -194,6 +225,13 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
     </div>
     <div v-if="error || (busy && (!repo || (view === 'detail' && !summary)))" role="status">{{ error || '正在读取本地仓库…' }}</div>
     <div v-if="view === 'settings'" class="scroll">
+      <div class="card sync">
+        <label class="bar">自动同步 origin/main
+          <input type="number" min="0" max="1440" step="1" :value="syncMinutes" @change="changeInterval"> 分钟
+        </label>
+        <small>0 表示关闭。后台同步全部已添加仓库，同一仓库只抓取一次。不会合并或改动工作树。</small>
+        <button :disabled="syncing || !paths.length || !desktopMode" @click="syncMain">{{ syncing ? '正在同步…' : '立即同步' }}</button>
+      </div>
       <p>仓库显示全部分支。工作树只显示当前检出版本和 main 的历史。移除追踪会保留磁盘文件。</p>
       <div class="bar">
         <button class="add" :disabled="busy" @click="add(false)"><FolderPlus :size="16"/> 添加仓库</button>
@@ -202,6 +240,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
       <div v-for="p in paths" :key="p" class="bar card">
         <button class="grow" :disabled="busy" @click="p === current && repo ? view = 'graph' : refresh(p, 200)">
           <b>{{ isTree(p) ? '工作树' : '仓库' }} · {{ name(p) }} {{ p === current ? ' · 当前' : '' }}</b><small>{{ p }}</small>
+          <small v-if="syncStatus[p]">{{ syncStatus[p] }}</small>
         </button>
         <button :disabled="busy" @click="track(p, !isTree(p))">{{ isTree(p) ? '仓库全览' : '追踪工作树' }}</button>
         <button :title="'移除 ' + name(p)" :disabled="busy" @click="remove(p)"><X :size="15"/></button>
@@ -229,7 +268,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <button class="grow reference" title="分支与标签" @click="view = 'refs'">
           <GitBranch :size="14"/><b class="grow cut">{{ repo?.branch === '(detached)' ? '分离 HEAD' : repo?.branch }}</b> ▾
         </button>
-        <span title="基于本地上游记录，未联网">{{ repo?.tracking.replace('+','↑').replace('-','↓') }}</span>
+        <span title="基于本地上游记录，仅自动同步 origin/main">{{ repo?.tracking.replace('+','↑').replace('-','↓') }}</span>
         <button @click="view = 'trees'">{{ trees.length }} 工作树</button>
       </div>
       <div v-if="isTree(current)" class="comparison">
@@ -286,6 +325,7 @@ button.grow { display:block;text-align:left;white-space:normal }
 button.reference { display:flex;text-align:left }
 .card,.add { width:100%;margin:7px 0;background:var(--surface-card);padding:9px;border-radius:11px }
 .add { background:var(--accent-fill);color:var(--accent-primary-fg);font-weight:600 }
+.sync button { margin-top:6px;background:var(--surface-input) }
 .comparison { display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:7px;background:var(--accent-soft);border-radius:9px;font-size:12px }
 .summary { padding-left:5px }
 .summary button,.card button,.row { background:transparent;border:none }

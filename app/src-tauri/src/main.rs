@@ -61,6 +61,7 @@ fn main() {
             desktop::hide_window,
             desktop::set_compact_window,
             git::git_read,
+            git::git_sync_main,
             reminder::sync_reminders,
             reminder::next_reminder,
             reminder::test_reminder,
