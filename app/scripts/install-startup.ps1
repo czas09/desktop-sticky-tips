@@ -10,7 +10,7 @@ if ($source.PSIsContainer -or $source.Name -ne 'desktop-sticky-tips.exe') {
     throw '请选择已经构建好的 desktop-sticky-tips.exe。'
 }
 
-$programDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\DesktopStickyTips'
+$programDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) '桌面小贴士'
 $exe = Join-Path $programDir 'desktop-sticky-tips.exe'
 $startupDir = [Environment]::GetFolderPath('Startup', 'Create')
 if (-not $startupDir) { throw '无法定位当前用户的 Windows 启动文件夹。' }
