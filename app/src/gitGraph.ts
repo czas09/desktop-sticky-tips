@@ -18,6 +18,50 @@ export interface Snapshot {
   more: boolean
 }
 
+export function parseTrees(raw: string) {
+  return raw.split('\0\0').filter(Boolean).map(record => {
+    const [path, ...fields] = record.split('\0')
+    return { path: path.slice(9), head: fields.find(f => f.startsWith('HEAD '))?.slice(5),
+      branch: fields.find(f => f.startsWith('branch refs/heads/'))?.slice(18) }
+  })
+}
+
+export function commitMarkers(repo: Snapshot, trees: ReturnType<typeof parseTrees>) {
+  const byHead = new Map<string, typeof trees>()
+  for (const tree of trees) {
+    if (!tree.head) continue
+    const group = byHead.get(tree.head) ?? []
+    group.push(tree)
+    byHead.set(tree.head, group)
+  }
+  return repo.commits.map(commit => {
+    const attached = byHead.get(commit.id) ?? []
+    const refs = commit.refs.split(', ').filter(Boolean).map(raw => {
+      const full = raw.replace(/^HEAD -> /, '').replace(/^tag: /, '')
+      const kind = full === 'HEAD' ? '分离' : full.startsWith('refs/tags/') ? '标签'
+        : full.startsWith('refs/remotes/') ? '远程' : '本地'
+      const label = full.replace(/^refs\/(heads|tags|remotes)\//, '')
+      const current = commit.id === repo.head && (kind === '分离' || (kind === '本地' && label === repo.branch))
+      const paths = attached.filter(t => kind === '本地' ? t.branch === label : kind === '分离' && !t.branch).map(t => t.path)
+      return { kind, label, current, paths }
+    })
+    const detached = attached.filter(t => !t.branch)
+    if (detached.length && !refs.some(r => r.kind === '分离')) {
+      refs.push({ kind: '分离', label: '分离 HEAD', current: false, paths: detached.map(t => t.path) })
+    }
+    const rank = (r: typeof refs[number]) => r.current ? 0 : r.paths.length ? 1 : r.kind === '本地' ? 2 : 3
+    refs.sort((a, b) => rank(a) - rank(b))
+    const labels = new Set(refs.filter(r => r.kind === '本地').map(r => r.label))
+    const remotes = new Set(refs.filter(r => r.kind === '远程').map(r => r.label))
+    const badges = refs.filter(r => !(r.kind === '远程' && r.label.startsWith('origin/') && labels.has(r.label.slice(7))))
+      .map(r => ({ ...r, origin: r.kind === '本地' && remotes.has('origin/' + r.label) }))
+    const title = refs.map(r => [
+      (r.current ? '当前 ' : '') + r.kind + ' · ' + r.label, ...r.paths.map(p => '工作树 · ' + p)
+    ].join('\n')).join('\n')
+    return { refs, badges, title }
+  })
+}
+
 const palette = ['#2485cd', '#bc599e', '#14977b', '#cd732c', '#8765dc', '#94851a']
 type Lane = { id: string, color: string }
 const x = (i: number) => 9 + 12 * i

@@ -2,10 +2,10 @@
 import { computed, nextTick, watch, onUnmounted, ref, shallowRef } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { ArrowLeft, FolderPlus, GitBranch, RefreshCw, Settings, X } from 'lucide-vue-next'
+import { ArrowLeft, Check, Cloud, FolderPlus, Tag, GitBranch, RefreshCw, Settings, X } from 'lucide-vue-next'
 import GitDetail from './GitDetail.vue'
 import { clipboardWrite, desktopMode } from './native'
-import { layout, type Commit, type Snapshot } from './gitGraph'
+import { commitMarkers, parseTrees, layout, type Commit, type Snapshot } from './gitGraph'
 import type { AppData } from './model'
 
 const props = defineProps<{ visible: boolean }>()
@@ -37,20 +37,14 @@ const rows = computed(() => {
     id: working, parents: r.head === '(initial)' ? [] : [r.head], title: '未提交的更改',
     refs: '', date: '', author: r.changes.length + ' 项 · 暂存区与工作区'
   })
-  return layout(commits)
+  const markers = commitMarkers(r, trees.value)
+  if (r.changes.length) markers.unshift({ refs: [], badges: [], title: '' })
+  return layout(commits).map((row, i) => ({ ...row, marker: markers[i] }))
 })
 const start = computed(() => Math.max(0, Math.floor(offset.value / 52) - 6))
-const trees = computed(() => (repo.value?.trees ?? '').split('\0\0').filter(Boolean).map(record => {
-  const [path, ...fields] = record.split('\0')
-  return { path: path.slice(9), head: fields.find(f => f.startsWith('HEAD '))?.slice(5),
-    branch: fields.find(f => f.startsWith('branch '))?.replace('branch refs/heads/', '') ?? '分离 HEAD' }
-}))
-const references = computed(() => rows.value.flatMap(({ commit }, index) =>
-  commit.refs.split(', ').filter(Boolean).map(ref => {
-    const full = ref.replace(/^HEAD -> /, '').replace(/^tag: /, '')
-    const kind = full.startsWith('refs/tags/') ? '标签' : full.startsWith('refs/remotes/') ? '远程' : '本地'
-    return { kind, label: full.replace(/^refs\/(heads|tags|remotes)\//, ''), index, id: commit.id }
-  })
+const trees = computed(() => parseTrees(repo.value?.trees ?? ''))
+const references = computed(() => rows.value.flatMap(({ marker, commit }, index) =>
+  marker.refs.map(r => ({ ...r, index, id: commit.id }))
 ))
 async function locate(index: number) {
   view.value = 'graph'
@@ -248,13 +242,13 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
     </div>
     <div v-if="view === 'refs'" class="scroll">
       <small>仅列出已加载历史中的引用，远程分支以本地记录为准。</small>
-      <button v-for="r in references" :key="r.kind + r.label" class="card reference" @click="locate(r.index)">
+      <button v-for="r in references" :key="r.index + r.kind + r.label" class="card reference" @click="locate(r.index)">
         <small>{{ r.kind }}</small><b class="grow cut" :title="r.label">{{ r.label }}</b>{{ r.id.slice(0,7) }}
       </button>
     </div>
     <div v-if="view === 'trees'" class="scroll">
       <div v-for="t in trees" :key="t.path" class="card">
-        <b>{{ t.branch }}</b> · {{ t.head?.slice(0, 8) }}
+        <b>{{ t.branch ?? '分离 HEAD' }}</b> · {{ t.head?.slice(0, 8) }}
         <small>{{ t.path }}</small>
         <div class="bar">
           <button :disabled="busy" @click="track(t.path, true)">{{ isTree(t.path) ? '查看工作树' : '追踪工作树' }}</button>
@@ -288,7 +282,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <p v-if="!rows.length">仓库暂无提交或更改</p>
         <div :style="{ height: rows.length * 52 + 'px' }">
           <div :style="{ transform: 'translateY(' + start * 52 + 'px)' }">
-            <button v-for="({commit:c,paths:lines,width,cx,color},i) in rows.slice(start,start+60)" :key="c.id"
+            <button v-for="({commit:c,paths:lines,width,cx,color,marker},i) in rows.slice(start,start+60)" :key="c.id"
               class="row" :class="{ hit: matches.includes(start+i) }" :disabled="busy" @click="detail(c)">
               <svg :width="width" height="52" :viewBox="'0 0 '+width+' 52'" preserveAspectRatio="none" aria-hidden="true">
                 <path v-for="(line,j) in lines" :key="j" :d="line.d" :stroke="line.color" fill="none" stroke-width="2" :stroke-dasharray="c.id === working ? '3 2' : undefined"/>
@@ -297,8 +291,21 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
               </svg>
               <span class="grow">
                 <span class="cut" :title="c.title">{{ c.title }}</span>
-                <small class="cut" :title="c.refs + ' ' + c.author + ' ' + c.date">
-                  <b v-if="c.refs">{{ c.refs.replace(/refs\/(heads|remotes|tags)\//g,'') }}</b>
+                <small v-if="marker.badges.length" class="badges" :title="marker.title + '\n' + c.id.slice(0,7) + ' · ' + c.author + ' ' + c.date">
+                  <span v-for="b in marker.badges.slice(0,2)" :key="b.kind + b.label" class="badge"
+                    :class="{ current: b.current, remote: b.kind === '远程' }">
+                    <Check v-if="b.current" :size="12" :stroke-width="3"/>
+                    <Cloud v-else-if="b.kind === '远程'" :size="12"/>
+                    <Tag v-else-if="b.kind === '标签'" :size="11"/>
+                    <GitBranch v-else :size="11"/>
+                    <span class="cut">{{ b.label }}</span>
+                    <Cloud v-if="b.origin" :size="12"/>
+                    <i v-if="b.paths.length > (b.current ? 1 : 0)" class="tree-dot"/>
+                  </span>
+                  <span v-if="marker.badges.length > 2">+{{ marker.badges.length - 2 }}</span>
+                  <span v-else class="hash">{{ c.id.slice(0,7) }}</span>
+                </small>
+                <small v-else class="cut" :title="c.author + ' ' + c.date">
                   {{ c.id === working ? '' : c.id.slice(0,7) }} · {{ c.author }} {{ c.date }}
                 </small>
               </span>
@@ -332,9 +339,14 @@ button.reference { display:flex;text-align:left }
 .row { width:100%;height:52px;padding:0 5px;text-align:left;gap:4px }
 .row:hover,.hit,.card button:hover { background:var(--surface-pill) }
 svg { flex:none }
-.row svg { max-width:42% }
+.row > svg { max-width:42% }
 small,.cut { display:block }
 small { color:var(--text-muted);margin-top:3px;font-size:11px }
 .cut { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
-small b { background:var(--accent-soft);padding:0 4px;border-radius:4px }
+.badges,.badge { display:flex;align-items:center;gap:4px }
+.badge { min-width:0;gap:3px;padding:1px 5px;border:1px solid var(--border-subtle);border-radius:5px;background:var(--surface-pill);color:var(--text-primary);font-weight:600;line-height:15px }
+.badge.remote { color:var(--text-muted);font-weight:500 }
+.badge.current { background:#13784c;color:white;border-color:transparent }
+.tree-dot { flex:none;width:6px;height:6px;border-radius:50%;background:#ffca28;box-shadow:0 0 0 1px #80570066 }
+.hash { margin-left:auto }
 </style>
