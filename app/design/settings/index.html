@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌面小贴士 · 设置交互原型</title>
+  <style>body { margin:0; background:#101012; display:grid; place-items:center; }</style>
+</head>
+<body>
+  <div id="demo"></div>
+  <script type="module">
+    import { createApp } from 'vue'
+    import Settings from './Settings.vue'
+    createApp(Settings).mount('#demo')
+  </script>
+</body>
+</html>
