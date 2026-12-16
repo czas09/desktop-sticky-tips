@@ -14,8 +14,7 @@ import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminder
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
-import McpSettings from './McpSettings.vue'
-import TabSettings from './TabSettings.vue'
+import SettingsDrawer from './SettingsDrawer.vue'
 import { allPanels, tabSettings } from './model'
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
@@ -404,8 +403,15 @@ async function pinWindow() {
   catch (error) { showToast(String(error)) }
 }
 function openSettings() { settings.value = { ...data.value.settings, tabs: tabSettings(data.value.settings.tabs) }; dialogError.value = ''; opacityPopover.value = false }
-function closeSettings() { if (!busySettings.value) settings.value = null }
+const settingsTrigger = ref<HTMLButtonElement>()
+watch(() => settings.value?.globalHotkey, () => {
+  if (settings.value) dialogError.value = ''
+})
+watch(settings, value => {
+  if (!value) void nextTick(() => settingsTrigger.value?.focus())
+})
 async function exportBackup() {
+  dialogError.value = ''
   try {
     const parent = await chooseDirectory()
     if (!parent) return
@@ -425,6 +431,7 @@ async function recoverBackup() {
   } catch (error) { loadError.value = String(error) }
 }
 async function selectDirectory() {
+  dialogError.value = ''
   try {
     const selected = await chooseDirectory()
     if (settings.value && typeof selected === 'string') settings.value.dataDir = selected
@@ -484,7 +491,7 @@ async function toggleCompact() {
         <ChevronDown :size="17" aria-hidden="true" />
       </button>
     </header>
-    <div v-show="!compact" class="full-window">
+    <div v-show="!compact" class="full-window" :inert="!!settings">
       <header class="widget-header" @mousedown="startWindowDrag">
         <nav class="tab-group" role="tablist" aria-label="小贴士功能">
           <button v-for="(panel, index) in panels" :title="`${panel.title} (Alt+${index + 1})`" :aria-keyshortcuts="`Alt+${index + 1}`" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
@@ -494,7 +501,7 @@ async function toggleCompact() {
           <button v-if="active !== 'symbols' && active !== 'git'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
           <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
           <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
-          <button class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
+          <button ref="settingsTrigger" class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
           <button class="icon-btn" title="最小化到桌面小窗" aria-label="最小化到桌面小窗" @click="toggleCompact"><Minus :size="16"/></button>
         </div>
       </header>
@@ -562,24 +569,7 @@ async function toggleCompact() {
       </form>
     </div>
 
-    <div v-if="settings" class="overlay" @click.self="closeSettings" @keydown.esc.stop="closeSettings">
-      <form class="drawer" role="dialog" aria-modal="true" aria-label="窗口设置" @submit.prevent="submitSettings">
-        <header class="drawer-header"><h2>设置</h2><button class="icon-btn" type="button" title="关闭设置" aria-label="关闭设置" @click="closeSettings"><X :size="17"/></button></header>
-        <div class="drawer-body">
-          <McpSettings v-if="desktopMode" />
-          <TabSettings v-if="settings.tabs" v-model="settings.tabs" />
-          <label class="setting-line">外观<select v-model="settings.theme" v-focus><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-          <label class="setting-line">窗口透明度 <input v-model.number="settings.opacity" type="range" min="0.6" max="1" step="0.01"><span>{{ Math.round(settings.opacity * 100) }}%</span></label>
-          <label class="setting-line">窗口置顶<input v-model="settings.alwaysOnTop" type="checkbox" class="todo-checkbox"></label>
-          <label class="setting-line">贴边自动隐藏<input v-model="settings.dockEdgeHide" type="checkbox" class="todo-checkbox"></label>
-          <label class="setting-line">复制后自动隐藏窗口<input v-model="settings.autoHideAfterCopy" type="checkbox" class="todo-checkbox"></label>
-          <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space。窗口内按 Alt+数字键 按顺序切换页签。</small></label>
-          <button v-if="desktopMode" type="button" class="secondary-btn" @click="exportBackup">导出 SQLite 与旧版兼容备份</button>
-          <div class="field">本地数据目录<div class="directory-row"><code :title="settings.dataDir">{{ settings.dataDir || '预览模式' }}</code><button type="button" class="secondary-btn" @click="selectDirectory">选择</button></div><small>目标已有数据时会加载该文件夹中的数据。</small></div>
-        </div>
-        <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
-        <div class="drawer-actions"><button class="secondary-btn" type="button" :disabled="busySettings" @click="closeSettings">取消</button><button class="btn-primary" :disabled="busySettings">{{ busySettings ? '正在保存…' : '保存设置' }}</button></div>
-      </form>
-    </div>
+    <SettingsDrawer v-if="settings" v-model="settings" :busy="busySettings" :error="dialogError"
+      @close="settings = null" @save="submitSettings" @choose="selectDirectory" @backup="exportBackup" />
   </main>
 </template>

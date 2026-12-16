@@ -49,11 +49,11 @@ async function main() {
   const settings = page.getByRole('dialog', { name: '窗口设置' })
   async function editTabs() {
     await page.getByRole('button', { name: '设置', exact: true }).click()
-    await settings.locator('summary').click()
+    await settings.getByRole('button', { name: '页签', exact: true }).click()
   }
   const saveTabs = () => settings.getByText('保存设置').click()
   await editTabs()
-  await settings.getByLabel('待办', { exact: true }).uncheck()
+  await settings.getByLabel('显示待办', { exact: true }).click()
   await settings.getByLabel('上移网址').click()
   await saveTabs()
   if (await selectedTab.innerText() !== '网址') throw new Error('隐藏当前页后未切换到首项')
@@ -67,6 +67,7 @@ async function main() {
   if (await todoInput.isVisible()) throw new Error('隐藏待办后仍显示双栏')
   await editTabs()
   await settings.getByText('恢复默认').click()
+  page.once('dialog', dialog => dialog.accept())
   await settings.getByText('取消').click()
   if (await page.locator('#tab-todo').count()) throw new Error('取消时修改了页签')
   await editTabs()
