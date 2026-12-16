@@ -12,7 +12,8 @@ import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminder
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
-const panels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }]
+import TabSettings from './TabSettings.vue'
+import { allPanels, tabSettings } from './model'
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const wide = ref(innerWidth >= 720)
@@ -42,7 +43,16 @@ let quitting = false
 let writeQueue = Promise.resolve()
 const night = matchMedia('(prefers-color-scheme: dark)')
 const other = ref<Exclude<Panel, 'todo'>>('prompt')
-const rightPanel = computed(() => active.value === 'todo' ? other.value : active.value)
+const panels = computed(() => tabSettings(data.value.settings.tabs)
+  .filter(tab => tab.visible).map(tab => allPanels.find(panel => panel.id === tab.id)!))
+const rightPanel = computed(() => {
+  if (active.value !== 'todo') return active.value
+  return panels.value.find(panel => panel.id === other.value)?.id ?? panels.value.find(panel => panel.id !== 'todo')?.id
+})
+const split = computed(() => wide.value && panels.value.some(panel => panel.id === 'todo') && !!rightPanel.value)
+watch(panels, list => {
+  if (!list.some(panel => panel.id === active.value)) switchPanel(list[0].id)
+})
 const effectiveTheme = computed(() => settings.value?.theme ?? data.value.settings.theme)
 const effectiveOpacity = computed(() => settings.value?.opacity ?? data.value.settings.opacity)
 
@@ -133,6 +143,7 @@ async function initialize() {
     const snapshot = await load()
     data.value = snapshot.data ?? initialData(snapshot.dataDir)
     data.value.settings.dataDir = snapshot.dataDir
+    switchPanel(panels.value[0].id)
     await applyStoredSettings(data.value.settings)
     ready.value = true
     await pushReminders()
@@ -178,7 +189,7 @@ function panelShortcut(event: KeyboardEvent) {
     return
   }
   if (!/^Digit[1-9]$/.test(event.code) || document.querySelector('.overlay')) return
-  const panel = panels[Number(event.code.slice(-1)) - 1]
+  const panel = panels.value[Number(event.code.slice(-1)) - 1]
   if (!panel) return
   event.preventDefault()
   if (!event.repeat) focusPanel(panel.id)
@@ -188,12 +199,12 @@ function focusPanel(id: Panel) {
   void nextTick(() => document.getElementById(`tab-${id}`)?.focus())
 }
 function tabKeys(event: KeyboardEvent) {
-  const index = panels.findIndex(panel => panel.id === active.value)
-  const count = panels.length
+  const index = panels.value.findIndex(panel => panel.id === active.value)
+  const count = panels.value.length
   const next = ({ ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 })[event.key]
   if (next == null) return
   event.preventDefault()
-  focusPanel(panels[next].id)
+  focusPanel(panels.value[next].id)
 }
 function showToast(text: string, undo?: () => void) {
   window.clearTimeout(toastTimer)
@@ -307,13 +318,13 @@ function submitEditor() {
   }
   editor.value = null
 }
-watch([ready, active, wide], () => {
-  if (ready.value && (active.value === 'bookmark' || (wide.value && rightPanel.value === 'bookmark'))) {
+watch([ready, active, split, rightPanel], () => {
+  if (ready.value && (active.value === 'bookmark' || (split.value && rightPanel.value === 'bookmark'))) {
     for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
   }
 })
 watch(() => data.value.bookmarks.map(item => `${item.id}:${item.url}`).join('\n'), () => {
-  if (ready.value && (active.value === 'bookmark' || (wide.value && rightPanel.value === 'bookmark'))) {
+  if (ready.value && (active.value === 'bookmark' || (split.value && rightPanel.value === 'bookmark'))) {
     for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
   }
 })
@@ -332,7 +343,7 @@ async function pinWindow() {
   try { next.globalHotkey = await configure(next); data.value.settings = next }
   catch (error) { showToast(String(error)) }
 }
-function openSettings() { settings.value = { ...data.value.settings }; dialogError.value = ''; opacityPopover.value = false }
+function openSettings() { settings.value = { ...data.value.settings, tabs: tabSettings(data.value.settings.tabs) }; dialogError.value = ''; opacityPopover.value = false }
 function closeSettings() { if (!busySettings.value) settings.value = null }
 async function selectDirectory() {
   try {
@@ -406,15 +417,15 @@ async function toggleCompact() {
         <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
       </div>
-      <div v-if="ready" class="workspace" :class="{ split: wide }">
-        <TodoPanel v-show="wide || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
-        <CopyPanel v-show="wide ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove($event, 'prompt')" @copy="(item, shift) => copy(item, shift, 'prompt')" />
-        <CopyPanel v-show="wide ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
-        <CopyPanel v-show="wide ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
-        <LaunchPanel v-show="wide ? rightPanel === 'launch' : active === 'launch'" />
-        <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
-        <ReminderPanel v-show="wide ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
-        <SymbolPanel v-show="wide ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
+      <div v-if="ready" class="workspace" :class="{ split }">
+        <TodoPanel v-show="split || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
+        <CopyPanel v-show="split ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove($event, 'prompt')" @copy="(item, shift) => copy(item, shift, 'prompt')" />
+        <CopyPanel v-show="split ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
+        <CopyPanel v-show="split ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
+        <LaunchPanel v-show="split ? rightPanel === 'launch' : active === 'launch'" />
+        <GitPanel :key="'git:' + data.settings.dataDir" v-show="rightPanel === 'git' && (split || active === 'git') && !compact" :visible="rightPanel === 'git' && (split || active === 'git') && !compact" v-model="data.git" @notify="showToast" />
+        <ReminderPanel v-show="split ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
+        <SymbolPanel v-show="split ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
@@ -461,12 +472,13 @@ async function toggleCompact() {
       <form class="drawer" role="dialog" aria-modal="true" aria-label="窗口设置" @submit.prevent="submitSettings">
         <header class="drawer-header"><h2>设置</h2><button class="icon-btn" type="button" title="关闭设置" aria-label="关闭设置" @click="closeSettings"><X :size="17"/></button></header>
         <div class="drawer-body">
+          <TabSettings v-if="settings.tabs" v-model="settings.tabs" />
           <label class="setting-line">外观<select v-model="settings.theme" v-focus><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
           <label class="setting-line">窗口透明度 <input v-model.number="settings.opacity" type="range" min="0.6" max="1" step="0.01"><span>{{ Math.round(settings.opacity * 100) }}%</span></label>
           <label class="setting-line">窗口置顶<input v-model="settings.alwaysOnTop" type="checkbox" class="todo-checkbox"></label>
           <label class="setting-line">贴边自动隐藏<input v-model="settings.dockEdgeHide" type="checkbox" class="todo-checkbox"></label>
           <label class="setting-line">复制后自动隐藏窗口<input v-model="settings.autoHideAfterCopy" type="checkbox" class="todo-checkbox"></label>
-          <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space。窗口内按 Alt+1～{{ panels.length }} 按顺序切换页签。</small></label>
+          <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space。窗口内按 Alt+数字键 按顺序切换页签。</small></label>
           <div class="field">本地数据目录<div class="directory-row"><code :title="settings.dataDir">{{ settings.dataDir || '预览模式' }}</code><button type="button" class="secondary-btn" @click="selectDirectory">选择</button></div><small>目标已有数据时会加载该文件夹中的数据。</small></div>
         </div>
         <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>

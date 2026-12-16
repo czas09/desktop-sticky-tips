@@ -4,6 +4,17 @@ export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
 export type CopyPanelKind = 'prompt' | 'bookmark' | 'command'
 export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git'
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }]
+export interface TabSetting { id: Panel, visible: boolean }
+export function tabSettings(saved?: TabSetting[]): TabSetting[] {
+  const remaining = new Set(allPanels.map(panel => panel.id))
+  const tabs = Array.isArray(saved) ? saved.filter(tab => remaining.delete(tab?.id))
+    .map(tab => ({ id: tab.id, visible: tab.visible !== false })) : []
+  for (const id of remaining) tabs.push({ id, visible: true })
+  if (!tabs.some(tab => tab.visible)) return tabSettings()
+  return tabs
+}
+
 export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
   id: string
@@ -176,6 +187,7 @@ export const todayDate = (date = new Date()) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
 export interface AppSettings {
+  tabs?: TabSetting[]
   theme: Theme
   opacity: number
   alwaysOnTop: boolean
