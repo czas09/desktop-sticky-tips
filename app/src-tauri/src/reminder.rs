@@ -281,10 +281,9 @@ fn setup_actions(app: &AppHandle) {
 
 /// 通知 id 与提醒 id 一一对应，便于点击按钮后定位。
 fn reminder_notification_id(reminder_id: &str) -> i32 {
-    reminder_id
-        .bytes()
-        .fold(0i32, |acc, byte| acc.wrapping_mul(31).wrapping_add(byte as i32))
-        & 0x7fff_ffff
+    reminder_id.bytes().fold(0i32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as i32)
+    }) & 0x7fff_ffff
 }
 
 /// 弹出系统通知。
@@ -313,7 +312,9 @@ fn notify(app: &AppHandle, reminder: &Reminder) {
 ///
 /// 通知里带的是提醒 id 的哈希，因此这里按哈希反查真正的提醒 id。
 fn snooze(app: &AppHandle, notification_id: &str) {
-    let Some(state) = app.try_state::<Reminders>() else { return };
+    let Some(state) = app.try_state::<Reminders>() else {
+        return;
+    };
     let mut guard = lock(&state.inner);
     let Some(reminder) = guard
         .items
@@ -350,6 +351,7 @@ fn tick(app: &AppHandle) {
     let today = now_local.date();
     let current_millis = now_millis();
     let mut fired: Vec<String> = Vec::new();
+    let mut regular = Vec::new();
 
     {
         let mut guard = lock(&state.inner);
@@ -381,19 +383,23 @@ fn tick(app: &AppHandle) {
                 continue;
             }
             reminder.last_fired_at = now_millis();
-            notify(app, reminder);
-            fired.push(reminder.id.clone());
+            regular.push(reminder.clone());
         }
     }
 
+    for item in regular {
+        if crate::db::record_firing(app, &item).is_ok() {
+            notify(app, &item);
+            fired.push(item.id);
+        }
+    }
     // 通知前端刷新卡片上的「已触发」状态
     for id in fired {
         let _ = app.emit(FIRED_EVENT, id);
     }
 }
 
-/// 前端保存后把提醒列表同步给调度器。
-#[tauri::command]
+/// 只从已提交的数据库状态刷新调度器。
 pub fn sync_reminders(state: State<'_, Reminders>, reminders: Vec<Reminder>) -> Result<(), String> {
     let mut guard = lock(&state.inner);
     // 保留 Rust 侧记录的触发时间，避免前端同步把状态冲掉。
@@ -575,7 +581,12 @@ mod tests {
         let monday = reminder(vec![1], "07:30", "daily");
         assert!(should_fire(&monday, at("07:30"), false, millis_at("07:30")));
         // 触发时刻之前不触发
-        assert!(!should_fire(&monday, at("07:29"), false, millis_at("07:29")));
+        assert!(!should_fire(
+            &monday,
+            at("07:29"),
+            false,
+            millis_at("07:29")
+        ));
         // 错过一分钟仍在补触发窗口内，会补提醒
         assert!(should_fire(&monday, at("07:31"), false, millis_at("07:31")));
         // 今天已触发过时不重复触发
@@ -590,7 +601,12 @@ mod tests {
             .unwrap()
             .and_hms_opt(7, 30, 0)
             .unwrap();
-        assert!(!should_fire(&monday_only, tuesday, false, millis_at("07:30")));
+        assert!(!should_fire(
+            &monday_only,
+            tuesday,
+            false,
+            millis_at("07:30")
+        ));
     }
 
     #[test]
@@ -661,16 +677,27 @@ mod tests {
     #[test]
     fn an_invalid_time_is_ignored() {
         let broken = reminder(vec![1], "25:99", "daily");
-        assert!(!should_fire(&broken, at("07:30"), false, millis_at("07:30")));
+        assert!(!should_fire(
+            &broken,
+            at("07:30"),
+            false,
+            millis_at("07:30")
+        ));
     }
 
     #[test]
     fn the_next_occurrence_skips_days_that_are_not_selected() {
         let monday_only = reminder(vec![1], "07:30", "daily");
         // 2026-12-07 是周一，当天的 07:30 尚未到，应显示今天
-        assert_eq!(next_occurrence(&monday_only, at("06:00")), Some("今天 07:30".to_owned()));
+        assert_eq!(
+            next_occurrence(&monday_only, at("06:00")),
+            Some("今天 07:30".to_owned())
+        );
         // 过了今天的时刻，则指向下周一
-        assert_eq!(next_occurrence(&monday_only, at("08:00")), Some("周一 07:30".to_owned()));
+        assert_eq!(
+            next_occurrence(&monday_only, at("08:00")),
+            Some("周一 07:30".to_owned())
+        );
     }
 
     #[test]

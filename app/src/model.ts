@@ -38,6 +38,7 @@ export interface SnippetItem {
   updatedAt: number
 }
 export interface BookmarkItem {
+  skipMetadata?: boolean
   id: string
   title: string
   url: string

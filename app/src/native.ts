@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { readText, writeHtml, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { open } from '@tauri-apps/plugin-dialog'
 import { sendNotification } from '@tauri-apps/plugin-notification'
-import type { AppData, AppSettings, ReminderItem } from './model'
+import type { AppData, AppSettings } from './model'
 
 import { defaultSymbolGroups, grayCircle, grayCircleFilter, withSymbolDefaults } from './symbols'
 
@@ -23,12 +23,59 @@ function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
   return { dataDir, data: data ? { ...data, paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups: data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups() } : null }
 }
 
-export const load = async (): Promise<Snapshot> => normalizeSnapshot(desktop
-  ? await invoke<StoredSnapshot>('load_data')
-  : { dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
+type Raw = StoredSnapshot & { uid: string, seq: number, versions: Record<string, Record<string, number>> }
+type Row = { kind: string, key: string, pos: number, value: unknown }
+let uid = ''
+let sequence = 0
+let versions: Raw['versions'] = {}
+let baseline = new Map<string, Row>()
+function rows(data: StoredSnapshot['data']) {
+  const result = new Map<string, Row>()
+  if (data) for (const [kind, value] of Object.entries(data)) {
+    if (kind === 'version' || value === undefined) continue
+    if (Array.isArray(value)) value.forEach((item, pos) => result.set(kind + ':' + item.id, { kind, key: item.id, pos, value: item }))
+    else result.set(kind, { kind, key: '', pos: 0, value })
+  }
+  return result
+}
+export function accept(raw: Raw) {
+  uid = raw.uid
+  sequence = raw.seq
+  versions = raw.versions
+  baseline = rows(structuredClone(raw.data))
+  return normalizeSnapshot(raw)
+}
+export const load = async (): Promise<Snapshot> => desktop ? accept(await invoke<Raw>('load_data'))
+  : normalizeSnapshot({ dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
+export const readLatest = async () => {
+  if (await invoke<number>('data_sequence') === sequence) return null
+  const raw = await invoke<Raw>('load_data')
+  return raw.uid === uid && raw.seq !== sequence ? raw : null
+}
+export async function onChanges(fn: () => void, warn: () => void) {
+  const changes = await listen('data-changed', fn)
+  const errors = await listen('schedule-error', warn)
+  return () => { changes(); errors() }
+}
 export const save = async (data: AppData) => {
-  if (desktop) await invoke('save_data', { data })
-  else localStorage.setItem(previewKey, JSON.stringify(data))
+  if (!desktop) return localStorage.setItem(previewKey, JSON.stringify(data))
+  const next = rows(data)
+  const changes = []
+  for (const k of new Set([...baseline.keys(), ...next.keys()])) {
+    const prev = baseline.get(k)
+    const row = next.get(k)
+    if (JSON.stringify(prev) === JSON.stringify(row)) continue
+    const { kind, key, pos } = (row ?? prev)!
+    changes.push({ kind, key, pos, revision: versions[kind]?.[key] ?? 0, value: row?.value ?? null })
+  }
+  if (!changes.length) return
+  const n = await invoke<number>('apply_changes', { uid, changes })
+  if (n === sequence + 1) sequence = n
+  for (const {kind, key, revision, value} of changes) {
+    versions[kind] ??= {}
+    versions[kind][key] = value === null ? 0 : revision + 1
+  }
+  baseline = next
 }
 export const configure = (settings: AppSettings): Promise<string> => desktop ? invoke('configure_window', {
   alwaysOnTop: settings.alwaysOnTop, dockEdgeHide: settings.dockEdgeHide,
@@ -68,8 +115,8 @@ export const revealPath = (path: string) => desktop
   ? invoke<void>('reveal_path', { path })
   : Promise.reject(new Error('请在桌面版中定位路径'))
 export const chooseDirectory = () => desktop ? open({ directory: true, multiple: false, title: '选择小贴士数据目录' }) : Promise.resolve(null)
-export const changeDirectory = async (directory: string, data: AppData): Promise<Snapshot> =>
-  normalizeSnapshot(await invoke<StoredSnapshot>('change_data_directory', { directory, data }))
+export const changeDirectory = async (directory: string): Promise<Snapshot> =>
+  accept(await invoke<Raw>('change_data_directory', { directory, uid }))
 export const pageMetadata = (url: string, includeTitle: boolean): Promise<PageMetadata> => desktop
   ? invoke('page_metadata', { url, includeTitle }) : Promise.resolve({ title: null, faviconUrl: null })
 export const listProjects = (): Promise<LaunchProject[]> => desktop ? invoke('list_projects') : Promise.resolve([])
@@ -83,10 +130,6 @@ export const openBookmark = async (url: string) => {
   else window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-
-/** 把提醒列表同步给 Rust 调度器。窗口隐藏时提醒依然会按时弹出。 */
-export const syncReminders = (reminders: ReminderItem[]): Promise<void> =>
-  desktop ? invoke<void>('sync_reminders', { reminders }) : Promise.resolve()
 
 /** 查询下一次提醒的展示文本，如「明天 07:30」。 */
 export const nextReminder = (): Promise<string | null> =>

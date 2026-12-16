@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { invoke } from '@tauri-apps/api/core'
+import { confirm, message } from '@tauri-apps/plugin-dialog'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, syncReminders, testReminderNotification } from './native'
+import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
 import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminderText as localNextReminderText, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
+import McpSettings from './McpSettings.vue'
 import TabSettings from './TabSettings.vue'
 import { allPanels, tabSettings } from './model'
 const data = ref<AppData>(initialData())
@@ -71,7 +74,7 @@ watch(effectiveTheme, applyTheme, { immediate: true })
 function dataCopy() { return JSON.parse(JSON.stringify(data.value)) as AppData }
 function enqueueSave() {
   const snapshot = dataCopy()
-  writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = '' }, error => { saveError.value = String(error) })
+  writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = ''; if (desktopMode) void pushReminders() }, error => { saveError.value = String(error) })
   return writeQueue
 }
 watch(data, () => {
@@ -84,7 +87,7 @@ watch(() => data.value.reminders, () => {
 /** 把提醒列表同步给 Rust 调度器，并刷新「下一个提醒」的展示。 */
 async function pushReminders() {
   try {
-    await syncReminders(data.value.reminders ?? [])
+
     // 原生调度器给出权威结果；浏览器预览模式下它不可用，改用前端计算。
     const native = await nextReminder()
     nextReminderText.value = native ?? localNextReminderText(data.value.reminders ?? [])
@@ -148,10 +151,38 @@ async function initialize() {
     await applyStoredSettings(data.value.settings)
     ready.value = true
     await pushReminders()
-    if (!snapshot.data) await enqueueSave()
+    if (desktopMode || !snapshot.data) await enqueueSave()
   } catch (error) { loadError.value = String(error) }
 }
+let refreshing = false
+let poll = 0
+let stopUpdates: (() => void) | undefined
+async function refreshExternal() {
+  if (refreshing || !ready.value || busySettings.value || saveError.value || quitting) return
+  refreshing = true
+  try {
+    await writeQueue
+    const pending = writeQueue
+    const raw = await readLatest()
+    if (!raw || pending !== writeQueue || busySettings.value || saveError.value || document.querySelector('.overlay, .inline-edit')) return
+    const latest = accept(raw)
+    if (latest.data) {
+      latest.data.settings.dataDir = latest.dataDir
+      data.value = latest.data
+      await nextTick()
+      await pushReminders()
+    }
+  } catch (error) { showToast(String(error)) }
+  finally { refreshing = false }
+}
+async function reloadAfterConflict() {
+  if (await confirm('放弃本地未保存的修改并重新加载最新数据？')) location.reload()
+}
 onMounted(() => {
+  if (desktopMode) {
+    void onChanges(refreshExternal, () => showToast('已保存，提醒调度刷新失败，将在重新加载时重试')).then(stop => { stopUpdates = stop })
+    poll = window.setInterval(refreshExternal, 5000)
+  }
   window.addEventListener('resize', resize)
   window.addEventListener('keydown', panelShortcut)
   window.addEventListener('visibilitychange', flushWhenHidden)
@@ -162,6 +193,8 @@ onMounted(() => {
 })
 function flushWhenHidden() { if (document.hidden) void flush() }
 onBeforeUnmount(() => {
+  window.clearInterval(poll)
+  stopUpdates?.()
   quitListener?.()
   window.removeEventListener('resize', resize)
   window.removeEventListener('keydown', panelShortcut)
@@ -357,7 +390,7 @@ watch(() => data.value.bookmarks.map(item => `${item.id}:${item.url}`).join('\n'
 })
 async function fetchIcon(item: BookmarkItem) {
   const url = item.url
-  if (!webUrl(url) || iconAttempts.get(item.id) === url) return
+  if (item.skipMetadata || !webUrl(url) || iconAttempts.get(item.id) === url) return
   iconAttempts.set(item.id, url)
   try {
     const { faviconUrl } = await pageMetadata(url, false)
@@ -372,6 +405,25 @@ async function pinWindow() {
 }
 function openSettings() { settings.value = { ...data.value.settings, tabs: tabSettings(data.value.settings.tabs) }; dialogError.value = ''; opacityPopover.value = false }
 function closeSettings() { if (!busySettings.value) settings.value = null }
+async function exportBackup() {
+  try {
+    const parent = await chooseDirectory()
+    if (!parent) return
+    await flush()
+    if (saveError.value) throw new Error(saveError.value)
+    const path = await invoke<string>('export_backup', {parent})
+    await message('备份包含所有业务数据及旧版兼容副本，请妥善保管。保存位置为 ' + path)
+  } catch (error) { dialogError.value = String(error) }
+}
+async function recoverBackup() {
+  try {
+    const directory = await chooseDirectory()
+    if (directory && await confirm('将选择的数据库设为活动库并重置 MCP 授权，原库将保留。继续吗？')) {
+      await invoke('recover_data', {directory})
+      location.reload()
+    }
+  } catch (error) { loadError.value = String(error) }
+}
 async function selectDirectory() {
   try {
     const selected = await chooseDirectory()
@@ -390,8 +442,15 @@ async function submitSettings() {
     if (next.dataDir !== previous.dataDir) {
       await flush()
       if (saveError.value) throw new Error(saveError.value)
-      const snapshot = await changeDirectory(next.dataDir, { ...dataCopy(), settings: next })
-      if (snapshot.data) data.value = snapshot.data
+      const summary = await invoke<string>('directory_summary', {directory:next.dataDir})
+      if (!await confirm(summary + ' MCP 授权将重置。继续吗？')) throw new Error('已取消切换')
+      const snapshot = await changeDirectory(next.dataDir)
+      if (snapshot.data) {
+        data.value = snapshot.data
+        Object.assign(next, snapshot.data.settings)
+        await applyStoredSettings(next)
+        switchPanel(panels.value[0].id)
+      }
       next.dataDir = snapshot.dataDir
     }
     data.value.settings = next
@@ -456,12 +515,12 @@ async function toggleCompact() {
         <SymbolPanel v-show="split ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
       </div>
       <div v-else class="workspace load-state">
-        <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button></template>
+        <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button><button v-if="desktopMode" class="secondary-btn" @click="recoverBackup">选择 SQLite 备份</button></template>
         <p v-else role="status">正在读取本地数据…</p>
       </div>
 
       <footer class="widget-footer">
-        <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
+        <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="saveError.includes('CONFLICT') ? reloadAfterConflict() : flush()">{{ saveError.includes('CONFLICT') ? '放弃草稿并重载' : '重试' }}</button></template>
         <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span></template>
       </footer>
     </div>
@@ -507,6 +566,7 @@ async function toggleCompact() {
       <form class="drawer" role="dialog" aria-modal="true" aria-label="窗口设置" @submit.prevent="submitSettings">
         <header class="drawer-header"><h2>设置</h2><button class="icon-btn" type="button" title="关闭设置" aria-label="关闭设置" @click="closeSettings"><X :size="17"/></button></header>
         <div class="drawer-body">
+          <McpSettings v-if="desktopMode" />
           <TabSettings v-if="settings.tabs" v-model="settings.tabs" />
           <label class="setting-line">外观<select v-model="settings.theme" v-focus><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
           <label class="setting-line">窗口透明度 <input v-model.number="settings.opacity" type="range" min="0.6" max="1" step="0.01"><span>{{ Math.round(settings.opacity * 100) }}%</span></label>
@@ -514,6 +574,7 @@ async function toggleCompact() {
           <label class="setting-line">贴边自动隐藏<input v-model="settings.dockEdgeHide" type="checkbox" class="todo-checkbox"></label>
           <label class="setting-line">复制后自动隐藏窗口<input v-model="settings.autoHideAfterCopy" type="checkbox" class="todo-checkbox"></label>
           <label class="field">全局热键<input v-model="settings.globalHotkey" required placeholder="Alt+Space" aria-describedby="hotkey-hint"><small id="hotkey-hint">例如 Alt+Space 或 Ctrl+Shift+Space。窗口内按 Alt+数字键 按顺序切换页签。</small></label>
+          <button v-if="desktopMode" type="button" class="secondary-btn" @click="exportBackup">导出 SQLite 与旧版兼容备份</button>
           <div class="field">本地数据目录<div class="directory-row"><code :title="settings.dataDir">{{ settings.dataDir || '预览模式' }}</code><button type="button" class="secondary-btn" @click="selectDirectory">选择</button></div><small>目标已有数据时会加载该文件夹中的数据。</small></div>
         </div>
         <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
