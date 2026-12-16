@@ -4,6 +4,7 @@ mod desktop;
 mod git;
 mod launcher;
 mod metadata;
+mod paths;
 mod reminder;
 mod storage;
 
@@ -54,6 +55,7 @@ fn main() {
             exit_app,
             show_window,
             open_bookmark,
+            paths::reveal_path,
             launcher::list_projects,
             launcher::launch_project,
             desktop::configure_window,

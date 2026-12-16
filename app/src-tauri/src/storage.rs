@@ -49,6 +49,13 @@ fn validate(data: &Value) -> Result<(), String> {
         && ["todos", "prompts", "bookmarks"]
             .iter()
             .all(|name| data.get(name).is_some_and(Value::is_array))
+        && data.get("paths").is_none_or(|paths| {
+            paths.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    ["id", "title", "content", "category"].iter().all(|key| item[*key].is_string())
+                })
+            })
+        })
         && data.get("commands").is_none_or(Value::is_array)
         && data.get("reminders").is_none_or(Value::is_array)
         && data.get("symbolGroups").is_none_or(valid_symbol_groups)
@@ -165,6 +172,20 @@ mod tests {
             .unwrap()
             .data
             .is_none());
+    }
+
+    #[test]
+    fn paths_and_tab_order_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = json!({
+            "version": 1, "todos": [], "prompts": [], "bookmarks": [],
+            "settings": {"tabs": [{"id": "path", "visible": true}, {"id": "todo", "visible": false}]},
+            "paths": [{"id": "1", "title": "项目", "content": "D:\\项目", "category": ""}]
+        });
+        write_json(&dir.path().join(DATA_FILE), &data).unwrap();
+        assert_eq!(snapshot(dir.path().into()).unwrap().data, Some(data.clone()));
+        data["paths"] = json!([{"content": false}]);
+        assert!(validate(&data).is_err());
     }
 
     #[test]

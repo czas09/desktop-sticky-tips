@@ -7,7 +7,7 @@ import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, syncReminders, testReminderNotification } from './native'
+import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, syncReminders, testReminderNotification } from './native'
 import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminderText as localNextReminderText, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
@@ -21,6 +21,7 @@ const compact = ref(innerHeight < 100)
 const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
 const promptPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const bookmarkPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
+const pathPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const commandPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const ready = ref(false)
 const nextReminderText = ref<string | null>(null)
@@ -173,7 +174,7 @@ function switchPanel(panel: Panel) {
   opacityPopover.value = false
 }
 function focusSearch() {
-  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, symbols: null, launch: null, reminder: null, git: null }[active.value]?.value
+  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, path: pathPanel, symbols: null, launch: null, reminder: null, git: null }[active.value]?.value
   panel?.focusSearch()
 }
 function panelShortcut(event: KeyboardEvent) {
@@ -227,9 +228,12 @@ function removeFrom<T extends Item>(items: T[], item: T) {
   items.splice(index, 1)
   showToast(`已删除「${item.title}」`, () => items.splice(index, 0, item))
 }
+function snippets(kind: CopyPanelKind) {
+  return kind === 'path' ? data.value.paths : kind === 'command' ? data.value.commands : data.value.prompts
+}
 function remove(item: Item, kind: CopyPanelKind) {
   if ('url' in item) removeFrom(data.value.bookmarks, item)
-  else removeFrom(kind === 'command' ? data.value.commands : data.value.prompts, item)
+  else removeFrom(snippets(kind), item)
 }
 async function copy(item: Item, shift: boolean, kind: CopyPanelKind) {
   if ('url' in item) { await performCopy(item.url, item); return }
@@ -287,14 +291,37 @@ async function create(kind: Editor['kind']) {
 }
 const categoryOptions = computed(() => {
   const kind = editor.value?.kind
-  const items = kind === 'prompt' ? data.value.prompts : kind === 'command' ? data.value.commands : data.value.bookmarks
+  const items = kind && kind !== 'bookmark' ? snippets(kind) : data.value.bookmarks
   const defaults = kind === 'prompt' ? defaultGroups : []
   return unique([...defaults, ...items.map(item => item.category).filter(Boolean)])
 })
+async function selectPath(directory: boolean) {
+  const form = editor.value
+  if (!form) return
+  try {
+    const path = await choosePath(directory)
+    if (path && editor.value === form) {
+      form.content = path
+      dialogError.value = ''
+    }
+  } catch (error) { if (editor.value === form) dialogError.value = String(error) }
+}
+async function locate(path: string) {
+  try { await revealPath(path) } catch (error) { showToast(String(error)) }
+}
 function submitEditor() {
   const form = editor.value
   if (!form) return
-  const title = form.title.trim()
+  let title = form.title.trim()
+  if (form.kind === 'path') {
+    const path = form.content.trim().replace(/^"(.+)"$/, '$1').replaceAll('/', '\\')
+    if (!/^[a-z]:\\[^:*?"<>|\x00-\x1f]*$/i.test(path)) {
+      dialogError.value = '请输入带盘符的完整文件或文件夹路径'
+      return
+    }
+    form.content = path
+    title ||= path.split('\\').filter(Boolean).pop() || path
+  }
   if (!title) { dialogError.value = '请填写名称'; return }
   const fields = { title, category: form.category.trim(), pinned: form.pinned, updatedAt: Date.now() }
   if (form.kind !== 'bookmark') {
@@ -302,7 +329,7 @@ function submitEditor() {
       dialogError.value = form.kind === 'command' ? '请填写指令内容' : '请填写提示词正文'
       return
     }
-    const items = form.kind === 'command' ? data.value.commands : data.value.prompts
+    const items = snippets(form.kind)
     const existing = items.find(item => item.id === form.id)
     const entry = { ...fields, content: form.content }
     if (existing) Object.assign(existing, entry)
@@ -422,6 +449,7 @@ async function toggleCompact() {
         <CopyPanel v-show="split ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove($event, 'prompt')" @copy="(item, shift) => copy(item, shift, 'prompt')" />
         <CopyPanel v-show="split ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
         <CopyPanel v-show="split ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
+        <CopyPanel v-show="split ? rightPanel === 'path' : active === 'path'" ref="pathPanel" kind="path" :items="data.paths" :copied="copied" @create="create('path')" @edit="makeEditor('path', $event)" @remove="remove($event, 'path')" @copy="(item, shift) => copy(item, shift, 'path')" @locate="locate" />
         <LaunchPanel v-show="split ? rightPanel === 'launch' : active === 'launch'" />
         <GitPanel :key="'git:' + data.settings.dataDir" v-show="rightPanel === 'git' && (split || active === 'git') && !compact" :visible="rightPanel === 'git' && (split || active === 'git') && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="split ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
@@ -434,7 +462,7 @@ async function toggleCompact() {
 
       <footer class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span></template>
       </footer>
     </div>
 
@@ -444,8 +472,15 @@ async function toggleCompact() {
       <form class="drawer" role="dialog" aria-modal="true" :aria-label="`${copyPanelNames[editor.kind]}编辑`" @submit.prevent="submitEditor">
         <header class="drawer-header"><h2>{{ editor.id ? '编辑' : '新建' }}{{ copyPanelNames[editor.kind] }}</h2><button type="button" class="icon-btn" aria-label="关闭编辑" @click="editor = null"><X :size="17"/></button></header>
         <div class="drawer-body">
-          <label class="field">{{ editor.kind === 'prompt' ? '标题' : '名称' }}<input v-model="editor.title" v-focus maxlength="120" required :placeholder="editor.lookup ? '正在尝试读取网页标题…' : '输入名称'"></label>
-          <label v-if="editor.kind !== 'bookmark'" class="field">{{ editor.kind === 'command' ? '指令内容' : '正文' }}<textarea v-model="editor.content" :class="{ 'command-text': editor.kind === 'command' }" rows="5" maxlength="30000" required :placeholder="editor.kind === 'command' ? '输入指令，支持多行' : '使用 {{变量}} 为可快速替换的文本留空'"></textarea></label>
+          <label class="field">{{ editor.kind === 'prompt' ? '标题' : '名称' }}<input v-model="editor.title" v-focus maxlength="120" :required="editor.kind !== 'path'" :placeholder="editor.kind === 'path' ? '留空使用文件或文件夹名称' : editor.lookup ? '正在尝试读取网页标题…' : '输入名称'"></label>
+          <template v-if="editor.kind === 'path'">
+            <label class="field">本地路径<input v-model="editor.content" required placeholder="D:\项目\AGENTS.md"></label>
+            <div v-if="desktopMode" class="directory-row">
+              <button type="button" class="secondary-btn" @click="selectPath(false)">选择文件</button>
+              <button type="button" class="secondary-btn" @click="selectPath(true)">选择文件夹</button>
+            </div>
+          </template>
+          <label v-else-if="editor.kind !== 'bookmark'" class="field">{{ editor.kind === 'command' ? '指令内容' : '正文' }}<textarea v-model="editor.content" :class="{ 'command-text': editor.kind === 'command' }" rows="5" maxlength="30000" required :placeholder="editor.kind === 'command' ? '输入指令，支持多行' : '使用 {{变量}} 为可快速替换的文本留空'"></textarea></label>
           <label v-else class="field">网址<input v-model="editor.url" type="url" required placeholder="https://example.com" @input="editor.faviconUrl = undefined"></label>
           <label class="field">分组<input v-model="editor.category" list="category-list" maxlength="30" placeholder="输入或选择分组"><datalist id="category-list"><option v-for="group in categoryOptions" :key="group" :value="group" /></datalist></label>
           <template v-if="editor.kind === 'bookmark'">

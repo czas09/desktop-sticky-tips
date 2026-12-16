@@ -1,10 +1,10 @@
 import { defaultSymbolGroups, type SymbolGroup } from './symbols'
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
-export type CopyPanelKind = 'prompt' | 'bookmark' | 'command'
+export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
 export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git'
-export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
-export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }]
+export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }]
 export interface TabSetting { id: Panel, visible: boolean }
 export function tabSettings(saved?: TabSetting[]): TabSetting[] {
   const remaining = new Set(allPanels.map(panel => panel.id))
@@ -201,6 +201,7 @@ export interface AppData {
   todos: TodoItem[]
   prompts: SnippetItem[]
   commands: SnippetItem[]
+  paths: SnippetItem[]
   symbolGroups: SymbolGroup[]
   bookmarks: BookmarkItem[]
   git?: { paths: string[], current: string, worktrees?: string[], syncMinutes?: number }
@@ -272,6 +273,7 @@ export function initialData(directory = ''): AppData {
       ['中英互译', '翻译', '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}'],
     ].map(([title, category, content], order) => ({ id: crypto.randomUUID(), title, category, content, pinned: order === 0, order, useCount: 0, updatedAt: now })),
     commands: [],
+    paths: [],
     reminders: [
       ['晨间拉伸与喝水', '07:30', [1, 2, 3, 4, 5, 6, 7], [] as number[], false],
       ['周会前整理进度', '10:00', [1, 2, 3, 4, 5], [] as number[], false],

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Check, ExternalLink, GripVertical, Pencil, Pin, Plus, Search, Trash2 } from 'lucide-vue-next'
+import { Check, ExternalLink, FolderOpen, GripVertical, Pencil, Pin, Plus, Search, Trash2 } from 'lucide-vue-next'
 import { copyPanelNames, defaultGroups, moveItem, unique, type BookmarkItem, type CopyPanelKind, type SnippetItem } from './model'
 import { scrollFilters, useSorting } from './sorting'
 
 type Item = SnippetItem | BookmarkItem
 const props = defineProps<{ kind: CopyPanelKind, items: Item[], copied: Set<string> }>()
-const emit = defineEmits<{ create: [], edit: [item: Item], remove: [item: Item], open: [item: BookmarkItem], copy: [item: Item, shift: boolean] }>()
+const emit = defineEmits<{ create: [], locate: [path: string], edit: [item: Item], remove: [item: Item], open: [item: BookmarkItem], copy: [item: Item, shift: boolean] }>()
 const isBookmark = computed(() => props.kind === 'bookmark')
+const isPath = computed(() => props.kind === 'path')
 const isCommand = computed(() => props.kind === 'command')
 const itemName = computed(() => copyPanelNames[props.kind])
 const input = ref<HTMLInputElement | null>(null)
@@ -57,10 +58,10 @@ defineExpose({ focusSearch })
 </script>
 
 <template>
-  <section class="pane" :aria-label="isBookmark ? '网址收藏夹' : isCommand ? '常用指令' : '提示词片段'">
+  <section class="pane" :aria-label="isPath ? '本地路径' : isBookmark ? '网址收藏夹' : isCommand ? '常用指令' : '提示词片段'">
     <div class="widget-toolbar">
       <div class="input-row">
-        <label class="input-box"><Search :size="14"/><input ref="input" v-model="search" :aria-label="`搜索${itemName}`" :placeholder="isBookmark ? '搜索收藏网址…' : isCommand ? '搜索名称或指令内容…' : '搜索标题或正文…'"></label>
+        <label class="input-box"><Search :size="14"/><input ref="input" v-model="search" :aria-label="`搜索${itemName}`" :placeholder="isPath ? '搜索名称或路径…' : isBookmark ? '搜索收藏网址…' : isCommand ? '搜索名称或指令内容…' : '搜索标题或正文…'"></label>
         <button class="btn-primary new-btn" @click="emit('create')"><Plus :size="14"/>新建</button>
       </div>
       <div class="filter-row">
@@ -83,7 +84,7 @@ defineExpose({ focusSearch })
               <div class="bookmark-body">
                 <div class="copy-card-head">
                   <div class="copy-card-title-wrap"><Pin v-if="item.pinned" :size="12" class="pin-mark" aria-label="置顶"/><span class="copy-card-title">{{ item.title }}</span></div>
-                  <span class="copied-badge" role="status"><Check :size="12"/>{{ isBookmark ? '已复制网址' : isCommand ? '已复制指令' : '已复制' }}</span>
+                  <span class="copied-badge" role="status"><Check :size="12"/>{{ isPath ? '已复制路径' : isBookmark ? '已复制网址' : isCommand ? '已复制指令' : '已复制' }}</span>
                 </div>
                 <p v-if="'url' in item" class="bookmark-url" :title="item.url">{{ item.url }}</p>
                 <p v-else class="prompt-preview" :class="{ 'command-text': isCommand }">{{ item.content }}</p>
@@ -91,8 +92,9 @@ defineExpose({ focusSearch })
               </div>
             </div>
           </div>
-          <div class="copy-card-actions" :class="{ 'is-grid-2x2': isBookmark }">
+          <div class="copy-card-actions" :class="{ 'is-grid-2x2': isBookmark || isPath }">
             <span class="action-icon-btn" :class="{ 'drag-handle': sort === 'manual' }" :title="sort === 'manual' ? '拖动排序' : '切换到手动排序后可拖动'"><GripVertical :size="15"/></span>
+            <button v-if="isPath && 'content' in item" class="action-icon-btn" title="在资源管理器中定位" aria-label="在资源管理器中定位" @click.stop="emit('locate', item.content)"><FolderOpen :size="15"/></button>
             <button v-if="'url' in item" class="action-icon-btn" title="在浏览器打开" aria-label="在浏览器打开" @click.stop="emit('open', item)"><ExternalLink :size="14"/></button>
             <button class="action-icon-btn" title="编辑" :aria-label="`编辑 ${item.title}`" @click.stop="emit('edit', item)"><Pencil :size="13"/></button>
             <button class="action-icon-btn is-danger" title="删除" :aria-label="`删除 ${item.title}`" @click.stop="emit('remove', item)"><Trash2 :size="14"/></button>

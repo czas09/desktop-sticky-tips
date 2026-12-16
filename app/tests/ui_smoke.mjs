@@ -28,7 +28,7 @@ async function main() {
 
   const selectedTab = page.getByRole('tab', { selected: true })
   await page.keyboard.press('ArrowLeft')
-  if (await selectedTab.innerText() !== 'Git') throw new Error('未聚焦页签时左键未循环')
+  if (await selectedTab.innerText() !== '路径') throw new Error('未聚焦页签时左键未循环')
   await page.locator('.widget-footer').click()
   await page.keyboard.press('ArrowRight')
   if (await selectedTab.innerText() !== '待办') throw new Error('未聚焦页签时右键未循环')
@@ -38,7 +38,7 @@ async function main() {
   if (await selectedTab.innerText() !== '待办' || await todoInput.evaluate(el => el.selectionStart) !== 2) throw new Error('方向键干扰输入')
   await todoInput.fill('')
   await page.keyboard.down('Alt')
-  for (const [index, title] of ['待办', '提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git'].entries()) {
+  for (const [index, title] of ['待办', '提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git', '路径'].entries()) {
     await page.keyboard.press(`Digit${index + 1}`)
     if (await selectedTab.innerText() !== title) throw new Error('快捷键未切换到' + title)
   }
@@ -221,6 +221,30 @@ async function main() {
   await page.getByRole('tab', { name: '启动' }).click()
   const launch = page.getByRole('region', { name: '本地项目启动' })
   if (!(await launch.getByText('一键启动仅在桌面版中可用').isVisible())) throw new Error('启动页签回归失败')
+
+  await page.getByRole('tab', { name: '路径' }).click()
+  const paths = page.getByRole('region', { name: '本地路径' })
+  await paths.getByRole('button', { name: '新建' }).click()
+  const editor = page.getByRole('dialog', { name: '路径编辑' })
+  const pathInput = editor.getByLabel('本地路径')
+  await pathInput.fill('https://example.org')
+  await editor.getByText('保存').click()
+  await editor.getByRole('alert').waitFor()
+  const file = String.raw`C:\我的 项目\AGENTS.md`
+  await pathInput.fill('"' + file + '"')
+  await editor.getByText('保存').click()
+  await paths.getByLabel('复制 AGENTS.md').click()
+  await paths.getByText('已复制路径').waitFor()
+  if (await page.evaluate(() => navigator.clipboard.readText()) !== file) throw new Error('路径复制失败')
+  await page.reload()
+  await page.getByRole('tab', { name: '路径' }).click()
+  await paths.getByText(file).waitFor()
+  await paths.getByLabel('编辑 AGENTS.md').click()
+  await pathInput.fill('D:/项目/')
+  await editor.getByText('保存').click()
+  await paths.getByText('D:\\项目\\').waitFor()
+  await paths.getByLabel('删除 AGENTS.md').click()
+  await paths.getByText(/暂无路径/).waitFor()
 
   // 双栏
   await page.setViewportSize({ width: 720, height: 570 })

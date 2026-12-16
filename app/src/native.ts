@@ -17,10 +17,10 @@ export type PageMetadata = { title: string | null, faviconUrl: string | null }
 export type LaunchProject = { id: string, name: string, icon: string, directory: string, command: string, url: string }
 export type LaunchOutcome = { url: string, started: boolean }
 
-type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'commands' | 'reminders' | 'symbolGroups'> & Partial<Pick<AppData, 'commands' | 'reminders' | 'symbolGroups'>>) | null }
+type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups'> & Partial<Pick<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups'>>) | null }
 
 function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
-  return { dataDir, data: data ? { ...data, commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups: data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups() } : null }
+  return { dataDir, data: data ? { ...data, paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups: data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups() } : null }
 }
 
 export const load = async (): Promise<Snapshot> => normalizeSnapshot(desktop
@@ -63,6 +63,10 @@ export async function clipboardWrite(text: string, color?: string) {
     await write()
   }
 }
+export const choosePath = (directory: boolean) => open({ directory, multiple: false, title: directory ? '选择文件夹' : '选择文件' })
+export const revealPath = (path: string) => desktop
+  ? invoke<void>('reveal_path', { path })
+  : Promise.reject(new Error('请在桌面版中定位路径'))
 export const chooseDirectory = () => desktop ? open({ directory: true, multiple: false, title: '选择小贴士数据目录' }) : Promise.resolve(null)
 export const changeDirectory = async (directory: string, data: AppData): Promise<Snapshot> =>
   normalizeSnapshot(await invoke<StoredSnapshot>('change_data_directory', { directory, data }))
