@@ -1,10 +1,11 @@
 # Windows 桌面小贴士
 
-一个适用于 Windows 10 / 11 x64 的桌面小窗。它把待办、提示词、网址收藏、常用指令和可自定义分组的字符库放在同一个窗口中，条目和设置保存在本地。应用基于 Tauri 2、Vue 3 和 TypeScript。
+一个适用于 Windows 10 / 11 x64 的桌面小窗。待办、提示词、网址、常用指令、字符、启动、提醒、Git 和路径共用一个单栏窗口，条目和设置保存在本地。应用基于 Tauri 2、Vue 3 和 TypeScript。
 
+- [前端界面与交互设计指引](前端界面与交互设计指引.md) · 正式版截图、样式参数、组件复用与验收清单
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
-- [界面预览](demo/preview.html)
+- [早期界面原型](demo/preview.html)
 
 在 Windows 上准备 Node.js、Rust x64 MSVC 工具链和 Visual Studio C++ 构建工具后，在仓库根目录运行以下命令可构建 NSIS 安装包。
 
