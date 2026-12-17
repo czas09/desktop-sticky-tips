@@ -72,7 +72,7 @@ function remove(){
     <dialog ref="dialog">
       <form @submit.prevent="save">
         <h2>{{ editing<0?'新建提醒':'编辑提醒' }}<button type="button" title="关闭" @click="dialog?.close()"><X/></button></h2>
-        <label>名称<input v-model="draft.label" required maxlength="60"></label>
+        <label>名称<input placeholder="例如 每周例会" v-model="draft.label" required maxlength="60"></label>
         <label>时间<input type="time" v-model="draft.time" required></label>
         <div class="filters">
           <button v-for="(name,key) in {daily:'按周',monthly:'每月',once:'仅一次'}" :key="key" type="button" :aria-pressed="draft.repeat===key" @click="draft.repeat=key">{{ name }}</button>

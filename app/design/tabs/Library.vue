@@ -38,6 +38,7 @@ const examples={
 }
 
 const kind=props.kind
+const hints={path:'例如 D:\\项目\\设计稿',bookmark:'https://example.com',command:'输入指令，每行一条',prompt:'输入正文，可在下方插入变量'}
 const rows=ref(examples[kind]).value
 const categories=ref([...new Set(rows.map(r=>r[1]))])
 const folded=ref(new Set<string>())
@@ -180,12 +181,12 @@ async function save(){
     <dialog ref="dialog">
       <form @submit.prevent="save">
         <h2>{{ editing?'编辑':'新建' }}{{ copyPanelNames[kind] }}<button type="button" title="关闭" @click="dialog?.close()"><X/></button></h2>
-        <label>标题<input v-model="draft[0]" required maxlength="120"></label>
-        <label>分类<input v-model="draft[1]" :list="kind+'-choices'" maxlength="30" required></label>
+        <label>标题<input placeholder="输入便于查找的名称" v-model="draft[0]" required maxlength="120"></label>
+        <label>分类<input placeholder="选择或输入分类" v-model="draft[1]" :list="kind+'-choices'" maxlength="30" required></label>
         <datalist :id="kind+'-choices'"><option v-for="c in categories" :key="c">{{ c }}</option></datalist>
         <div class="choices"><button v-for="c in categories" type="button" :key="c" :aria-pressed="draft[1]===c" @click="draft[1]=c">{{ c }}</button></div>
         <label class="vertical">{{ kind==='bookmark'?'网址':kind==='path'?'路径':kind==='command'?'指令内容':'正文' }}
-          <textarea ref="content" v-model="draft[2]" required :rows="kind==='prompt'||kind==='command'?5:2"/>
+          <textarea ref="content" :placeholder="hints[kind]" v-model="draft[2]" required :rows="kind==='prompt'||kind==='command'?5:2"/>
         </label>
         <template v-if="kind==='prompt'">
           <div class="bar"><Braces/><input v-model="variable" aria-label="变量名" placeholder="变量名，如原文" @keydown.enter.prevent="insert(variable)">

@@ -51,6 +51,24 @@ with sync_playwright() as api:
             expect(pane.get_by_label("页面", exact=True)).to_have_value("提醒编辑器")
         if name == "bookmark":
             click("设计 · 2")
+        if name == "symbols":
+            for label,value in [("双引号","“”"),("方头括号","【】"),("直角引号","「」"),("单引号","‘’"),("花括号","{}"),("圆括号","（）"),("书名号","《》")]:
+                click("复制 "+label)
+                copied(value)
+            click("再次复制 方头括号")
+            copied("【】")
+            expect(pane.locator(".recent button")).to_have_count(6)
+            expect(pane.locator(".recent button").first).to_have_text("【】")
+            page.locator("aside").wait_for(state="hidden")
+            pane.locator(".symbol-body").evaluate("e=>e.scrollTop=0")
+            assert page.locator("#nav-symbols svg").evaluate("e=>getComputedStyle(e).borderTopStyle==='solid'")
+        if name == "path":
+            for mode in ("dark","light"):
+                title("新建")
+                dialog.get_by_role("heading").click()
+                snap("path-"+mode)
+                page.keyboard.press("Escape")
+                title("切换主题")
         snap(name)
         if name == "prompt":
             title("新建")
@@ -140,8 +158,30 @@ with sync_playwright() as api:
             for name in tabs:
                 tab(name)
                 assert pane.count()==1, name
+                if name=="symbols":
+                    assert pane.locator(".symbol-body > div:first-child .symbol-key span,.recent button span").evaluate_all(
+                        "spans=>spans.every(s=>s.scrollWidth<=s.clientWidth+1)")
                 assert pane.evaluate("e=>e.scrollWidth<=e.clientWidth"), name
                 assert page.locator(".desk").evaluate("e=>e.offsetHeight===innerHeight")
+    for theme in range(2):
+        title("切换主题")
+        for kind in ["path","prompt","command","bookmark","reminder"]:
+            tab(kind)
+            if kind=="reminder":
+                click("新建提醒")
+                click("仅一次")
+            else:
+                title("新建")
+            assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth")
+            fields=dialog.locator("label input:not([type=checkbox]),textarea")
+            assert fields.count()>=3
+            assert fields.evaluate_all("""fields=>fields.every(f=>{
+              const s=getComputedStyle(f)
+              return s.borderTopWidth==='1px' && s.backgroundColor!==getComputedStyle(f.closest('dialog')).backgroundColor
+            })""")
+            fields.first.focus()
+            assert fields.first.evaluate("f=>getComputedStyle(f).boxShadow!=='none'")
+            page.keyboard.press("Escape")
     tab("todo")
     page.get_by_role("checkbox").first.click()
     click("撤销")

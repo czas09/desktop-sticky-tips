@@ -203,3 +203,49 @@
   dialog form .filters,dialog form p { margin:0 }
   dialog .bar input { background:none; padding:0 }
 }
+/* 表单边界与文字独立配色，键盘和鼠标聚焦使用同一条内描边。 */
+.desk {
+  --field:#fffdf6; --field-line:#947637; --field-hint:#775e2d;
+  &[data-theme=dark] { --field:#303036; --field-line:#83838e; --field-hint:#bdbdc7 }
+  label input:not([type=checkbox]),textarea,.group-actions select,dialog .bar {
+    color:var(--ink); background:var(--field); border:1px solid var(--field-line);
+    min-height:38px; border-radius:7px; caret-color:var(--accent);
+    transition:background .14s,border-color .14s,box-shadow .14s;
+    &:hover { border-color:var(--sub) }
+    &:focus-within {
+      border-color:var(--accent); outline:none;
+      box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--soft);
+    }
+  }
+  label input::placeholder,textarea::placeholder,dialog .bar input::placeholder { color:var(--field-hint); opacity:1 }
+  dialog form:not(.bar) { gap:13px }
+  dialog h2 { margin-bottom:2px; font-size:16px }
+  dialog textarea { min-height:76px; line-height:1.65 }
+  dialog form > button.primary { min-height:36px; font-weight:600 }
+  dialog .choices { gap:7px }
+  dialog .choices button { max-width:100%; overflow-wrap:anywhere; padding:0 10px }
+  svg.lucide-omega-icon {
+    width:18px; height:18px; padding:1px; stroke-width:2.5;
+    border:1.5px solid currentColor; border-radius:5px; box-shadow:0 1px currentColor;
+  }
+  .characters { position:relative; display:flex; flex-direction:column; gap:14px }
+  .characters .pane { flex:1 }
+  .characters .symbol-toolbar { position:absolute; right:15px; top:0; margin:0 }
+  .characters:has(.manage-btn[aria-pressed=true]) .recent { display:none }
+  .characters:has(.manage-btn[aria-pressed=true]) .symbol-toolbar { position:static; margin-bottom:12px }
+  .recent h2 { height:30px }
+  .recent p { margin:0 }
+  .recent .symbol-key { background:var(--soft); border-color:color-mix(in srgb,var(--accent) 40%,transparent) }
+  .characters .symbol-key { position:relative; height:44px; padding:0 2px; border-radius:8px }
+  .characters .symbol-key span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .characters .symbol-key .key-mark { position:absolute; top:1px; right:1px; width:12px; height:12px; color:var(--accent) }
+  .characters .symbol-grid { display:grid; gap:6px }
+  .characters .symbol-body > div:first-child .symbol-key,
+  .characters .recent .symbol-key {
+    font-family:"Segoe UI","Microsoft YaHei UI",sans-serif; font-size:clamp(16px,5cqw,18px); letter-spacing:1px; text-indent:1px;
+  }
+}
+
+.desk .characters .symbol-key:is([title*="引号"]:not([title*="直角"]),[title*="半角"],[title="花括号"],[title="方括号"]) span {
+  font-family:Consolas,monospace; font-size:20px; letter-spacing:4px; text-indent:4px;
+}

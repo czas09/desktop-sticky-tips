@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { ref, nextTick, onMounted, onUnmounted } from 'vue'
-import { ListChecks, TextQuote, Globe, Terminal, CaseSensitive, Rocket, Bell, GitBranch,
+import { ListChecks, TextQuote, Globe, Terminal, Omega, Rocket, Bell, GitBranch,
   Folder, Sun, Moon, ChevronDown, X } from 'lucide-vue-next'
 import { allPanels, type Panel } from '../../src/model'
-import { defaultSymbolGroups } from '../../src/symbols'
-import SymbolPanel from '../../src/SymbolPanel.vue'
+import Characters from './Characters.vue'
 import Reminders from './Reminders.vue'
 import Tasks from './Tasks.vue'
 import Library from './Library.vue'
@@ -13,18 +12,10 @@ import '../../src/desktop.css'
 import './tabs.css'
 
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
-  symbols:CaseSensitive, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder }
+  symbols:Omega, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder }
 const libraries=['prompt','bookmark','command','path'] as const
 const active = ref<Panel>('todo')
 const dark = ref(true)
-const groups = ref([
-  ...defaultSymbolGroups(),
-  ...['箭头','数学','标记','标点'].map((title,i)=>({
-    id:'example-'+i,title,
-    entries:Array.from(['←↑→↓↔↕↖↗↘↙⇠⇡⇢⇣⇄⇅⇒⇐⇔↩↪↵⤴⤵','±×÷≠≈∞≤≥∑∫√∆∈∩∪∅∀∃','★☆●○◎◆◇□■▲△▼✓✗※♡♥♧','「」『』【】〈〉《》…·'][i],
-      value=>({value,label:value}))
-  }))
-])
 const copied = ref(new Set<string>())
 const menu = ref<HTMLDialogElement>()
 const message = ref('')
@@ -39,9 +30,12 @@ function notify(text:string, revert?:()=>void) {
 async function copy(value:string) {
   try { await navigator.clipboard.writeText(value)
     copied.value=new Set([value])
-    window.setTimeout(()=>copied.value.delete(value),1400)
-    notify('已复制到剪贴板') }
-  catch { notify('剪贴板不可用，请检查浏览器权限') }
+    const snapshot=copied.value
+    window.setTimeout(()=>snapshot.clear(),1400)
+    notify('已复制到剪贴板')
+    return true
+  }
+  catch { notify('剪贴板不可用，请检查浏览器权限'); return false }
 }
 function select(id:Panel, focus=false) {
   menu.value?.close()
@@ -79,7 +73,7 @@ onUnmounted(()=>{clearTimeout(timer); window.removeEventListener('keydown',short
     <div class="panes">
       <Tasks v-show="active==='todo'" @notify="notify"/>
       <Library v-for="kind in libraries" :key="kind" v-show="active===kind" :kind="kind" @copy="copy" @notify="notify"/>
-      <SymbolPanel v-show="active==='symbols'" v-model:groups="groups" :copied="copied" @copy="copy($event.value)"/>
+      <Characters v-show="active==='symbols'" :copied="copied" :copy-text="copy"/>
       <Reminders v-show="active==='reminder'" @notify="notify"/>
       <Tools v-show="active==='git'||active==='launch'" :kind="active" @copy="copy" @notify="notify"/>
     </div>
