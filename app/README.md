@@ -18,7 +18,7 @@
 
 运行 Windows x64 安装包即可为当前账户安装。安装会创建 Windows 登录启动快捷方式，卸载时会移除该快捷方式。安装后可在 Windows 的「设置 → 应用 → 启动」管理自启动。
 
-构建正式版后，也可在 `app` 目录运行安装脚本 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-startup.ps1 -Launch`。脚本把程序安装到当前用户的 `%LOCALAPPDATA%\Programs\DesktopStickyTips`，并创建当前用户的 Windows 启动快捷方式。安装后的程序继续使用现有的数据目录。可在 Windows 的「设置 → 应用 → 启动」关闭自启动。
+构建正式版后，也可在 `app` 目录运行安装脚本 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-startup.ps1 -Launch`。脚本把程序安装到当前用户的 `%LOCALAPPDATA%\桌面小贴士`，并创建当前用户的 Windows 启动快捷方式。安装后的程序继续使用现有的数据目录。可在 Windows 的「设置 → 应用 → 启动」关闭自启动。
 
 ## 数据
 

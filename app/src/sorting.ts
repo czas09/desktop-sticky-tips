@@ -6,7 +6,7 @@ export function useSorting(element: Ref<HTMLElement | null>, commit: (from: numb
   onMounted(() => {
     if (!element.value) return
     sortable = Sortable.create(element.value, {
-      handle: '.drag-handle', draggable: '.sortable-item', animation: 150,
+      handle: '.drag-handle', draggable: '.sortable-item', animation: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150,
       ghostClass: 'sort-ghost',
       onMove(event) { return event.dragged.dataset.pin === event.related.dataset.pin },
       onEnd({ item, from, oldIndex, newIndex, oldDraggableIndex, newDraggableIndex }) {

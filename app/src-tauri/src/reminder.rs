@@ -155,48 +155,54 @@ fn should_fire(
     now_millis - slot_millis <= CATCHUP_MILLIS
 }
 
-/// 计算「下一个提醒」的展示信息：标签、时刻与星期描述。
-///
-/// 原生层已有 `next_reminder` 命令提供同类信息，这里保留用于测试与将来的原生展示。
-#[cfg_attr(not(test), allow(dead_code))]
-fn next_occurrence(reminder: &Reminder, now: chrono::NaiveDateTime) -> Option<String> {
+/// 统一计算卡片顺序所需的时间和展示文案，避免两处日期规则不一致。
+fn occurrence(
+    reminder: &Reminder,
+    now: chrono::NaiveDateTime,
+) -> Option<(chrono::NaiveDateTime, String)> {
     let (hour, minute) = parse_time(&reminder.time)?;
     let today = now.date();
-    // 月度提醒的搜索窗口要跨月，62 天足够覆盖两个月边界。
-    let span = if reminder.repeat == "monthly" { 62 } else { 7 };
-    for offset in 0..=span {
+    // 指定日期可远于一周，直接定位。月度则需要跨越短月。
+    let offsets = match reminder.repeat.as_str() {
+        "once" => {
+            let target = NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d").ok()?;
+            let days = (target - today).num_days();
+            days..=days
+        }
+        "monthly" => 0..=62,
+        _ => 0..=7,
+    };
+    for offset in offsets {
         let date = today + chrono::Duration::days(offset);
         let weekday = iso_weekday(date);
         let matches = match reminder.repeat.as_str() {
-            "once" => {
-                let target = NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d").ok()?;
-                target == date
-            }
+            "once" => true,
             "monthly" => monthly_hit(reminder, date),
             _ => reminder.days.is_empty() || reminder.days.contains(&weekday),
         };
-        if !matches {
+        let slot = date.and_hms_opt(hour, minute, 0)?;
+        if !matches || slot <= now {
             continue;
-        }
-        // 今天该时刻已经过去时继续找下一天，避免显示成已经过的时间。
-        if offset == 0 {
-            let slot = date.and_hms_opt(hour, minute, 0)?;
-            if slot <= now {
-                continue;
-            }
         }
         let label = if reminder.repeat == "monthly" {
             month_label(date, today)
-        } else if date == today {
+        } else if offset == 0 {
             "今天".to_owned()
-        } else if date == today + chrono::Duration::days(1) {
+        } else if offset == 1 {
             "明天".to_owned()
+        } else if reminder.repeat == "once" {
+            reminder.date.clone()
         } else {
             weekday_text(weekday).to_owned()
         };
-        return Some(format!("{label} {hour:02}:{minute:02}"));
+        return Some((slot, format!("{label} {hour:02}:{minute:02}")));
     }
     None
+}
+
+#[cfg(test)]
+fn next_occurrence(reminder: &Reminder, now: chrono::NaiveDateTime) -> Option<String> {
+    occurrence(reminder, now).map(|(_, text)| text)
 }
 
 /// 月度提醒的日期文案：同月「12月25日」 / 跨月「下月1日」 / 跨年。
@@ -281,10 +287,9 @@ fn setup_actions(app: &AppHandle) {
 
 /// 通知 id 与提醒 id 一一对应，便于点击按钮后定位。
 fn reminder_notification_id(reminder_id: &str) -> i32 {
-    reminder_id
-        .bytes()
-        .fold(0i32, |acc, byte| acc.wrapping_mul(31).wrapping_add(byte as i32))
-        & 0x7fff_ffff
+    reminder_id.bytes().fold(0i32, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as i32)
+    }) & 0x7fff_ffff
 }
 
 /// 弹出系统通知。
@@ -313,7 +318,9 @@ fn notify(app: &AppHandle, reminder: &Reminder) {
 ///
 /// 通知里带的是提醒 id 的哈希，因此这里按哈希反查真正的提醒 id。
 fn snooze(app: &AppHandle, notification_id: &str) {
-    let Some(state) = app.try_state::<Reminders>() else { return };
+    let Some(state) = app.try_state::<Reminders>() else {
+        return;
+    };
     let mut guard = lock(&state.inner);
     let Some(reminder) = guard
         .items
@@ -350,6 +357,7 @@ fn tick(app: &AppHandle) {
     let today = now_local.date();
     let current_millis = now_millis();
     let mut fired: Vec<String> = Vec::new();
+    let mut regular = Vec::new();
 
     {
         let mut guard = lock(&state.inner);
@@ -381,19 +389,23 @@ fn tick(app: &AppHandle) {
                 continue;
             }
             reminder.last_fired_at = now_millis();
-            notify(app, reminder);
-            fired.push(reminder.id.clone());
+            regular.push(reminder.clone());
         }
     }
 
+    for item in regular {
+        if crate::db::record_firing(app, &item).is_ok() {
+            notify(app, &item);
+            fired.push(item.id);
+        }
+    }
     // 通知前端刷新卡片上的「已触发」状态
     for id in fired {
         let _ = app.emit(FIRED_EVENT, id);
     }
 }
 
-/// 前端保存后把提醒列表同步给调度器。
-#[tauri::command]
+/// 只从已提交的数据库状态刷新调度器。
 pub fn sync_reminders(state: State<'_, Reminders>, reminders: Vec<Reminder>) -> Result<(), String> {
     let mut guard = lock(&state.inner);
     // 保留 Rust 侧记录的触发时间，避免前端同步把状态冲掉。
@@ -422,52 +434,13 @@ pub fn sync_reminders(state: State<'_, Reminders>, reminders: Vec<Reminder>) -> 
 /// 按真实触发时刻排序，不能用文案做字符串比较：月度的「12月15日」与「下月1日」
 /// 无法用字典序比大小。
 fn pick_next(state: &ReminderState, now: chrono::NaiveDateTime) -> Option<String> {
-    let mut best: Option<(chrono::NaiveDateTime, String)> = None;
-    for reminder in state.items.iter().filter(|item| item.enabled) {
-        let Some((hour, minute)) = parse_time(&reminder.time) else {
-            continue;
-        };
-        // 月度提醒的搜索窗口要跨月。
-        let span = if reminder.repeat == "monthly" { 62 } else { 7 };
-        for offset in 0..=span {
-            let date = now.date() + chrono::Duration::days(offset);
-            let weekday = iso_weekday(date);
-            let matches = match reminder.repeat.as_str() {
-                "once" => NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d")
-                    .map(|target| target == date)
-                    .unwrap_or(false),
-                "monthly" => monthly_hit(reminder, date),
-                _ => reminder.days.is_empty() || reminder.days.contains(&weekday),
-            };
-            if !matches {
-                continue;
-            }
-            let naive = date.and_hms_opt(hour, minute, 0)?;
-            let is_today = date == now.date();
-            let is_tomorrow = date == now.date() + chrono::Duration::days(1);
-            if is_today && naive <= now {
-                continue;
-            }
-            let text = if reminder.repeat == "monthly" {
-                month_label(date, now.date())
-            } else if is_today {
-                "今天".to_owned()
-            } else if is_tomorrow {
-                "明天".to_owned()
-            } else {
-                weekday_text(weekday).to_owned()
-            };
-            let display = format!("{text} {hour:02}:{minute:02}");
-            // 按真实触发时刻排序，不能用文案做字符串比较：
-            // 月度的「12月15日」与「下月1日」无法用字典序比大小。
-            match &best {
-                Some((current, _)) if *current <= naive => {}
-                _ => best = Some((naive, display)),
-            }
-            break;
-        }
-    }
-    best.map(|(_, text)| text)
+    state
+        .items
+        .iter()
+        .filter(|item| item.enabled)
+        .filter_map(|item| occurrence(item, now))
+        .min_by_key(|(at, _)| *at)
+        .map(|(_, text)| text)
 }
 
 #[tauri::command]
@@ -575,7 +548,12 @@ mod tests {
         let monday = reminder(vec![1], "07:30", "daily");
         assert!(should_fire(&monday, at("07:30"), false, millis_at("07:30")));
         // 触发时刻之前不触发
-        assert!(!should_fire(&monday, at("07:29"), false, millis_at("07:29")));
+        assert!(!should_fire(
+            &monday,
+            at("07:29"),
+            false,
+            millis_at("07:29")
+        ));
         // 错过一分钟仍在补触发窗口内，会补提醒
         assert!(should_fire(&monday, at("07:31"), false, millis_at("07:31")));
         // 今天已触发过时不重复触发
@@ -590,7 +568,12 @@ mod tests {
             .unwrap()
             .and_hms_opt(7, 30, 0)
             .unwrap();
-        assert!(!should_fire(&monday_only, tuesday, false, millis_at("07:30")));
+        assert!(!should_fire(
+            &monday_only,
+            tuesday,
+            false,
+            millis_at("07:30")
+        ));
     }
 
     #[test]
@@ -661,16 +644,27 @@ mod tests {
     #[test]
     fn an_invalid_time_is_ignored() {
         let broken = reminder(vec![1], "25:99", "daily");
-        assert!(!should_fire(&broken, at("07:30"), false, millis_at("07:30")));
+        assert!(!should_fire(
+            &broken,
+            at("07:30"),
+            false,
+            millis_at("07:30")
+        ));
     }
 
     #[test]
     fn the_next_occurrence_skips_days_that_are_not_selected() {
         let monday_only = reminder(vec![1], "07:30", "daily");
         // 2026-12-07 是周一，当天的 07:30 尚未到，应显示今天
-        assert_eq!(next_occurrence(&monday_only, at("06:00")), Some("今天 07:30".to_owned()));
+        assert_eq!(
+            next_occurrence(&monday_only, at("06:00")),
+            Some("今天 07:30".to_owned())
+        );
         // 过了今天的时刻，则指向下周一
-        assert_eq!(next_occurrence(&monday_only, at("08:00")), Some("周一 07:30".to_owned()));
+        assert_eq!(
+            next_occurrence(&monday_only, at("08:00")),
+            Some("周一 07:30".to_owned())
+        );
     }
 
     #[test]
@@ -782,6 +776,21 @@ mod tests {
             next_occurrence(&item, at_date(2026, 12, 20, "10:00")),
             Some("2027年1月1日 09:30".to_owned())
         );
+    }
+
+    #[test]
+    fn next_once_can_be_more_than_a_week_away() {
+        let mut once = reminder(vec![], "09:00", "once");
+        once.date = "2027-02-18".to_owned();
+        let state = ReminderState {
+            items: vec![once],
+            snoozes: Vec::new(),
+        };
+        assert_eq!(
+            pick_next(&state, at_date(2026, 12, 7, "10:00")),
+            Some("2027-02-18 09:00".to_owned())
+        );
+        assert_eq!(pick_next(&state, at_date(2027, 2, 18, "09:00")), None);
     }
 
     #[test]

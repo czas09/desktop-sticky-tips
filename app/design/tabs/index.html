@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌面小贴士 · 九页签交互原型</title>
+  <style>body { margin:0; min-height:100dvh;background:#111114; display:grid; place-items:center; }</style>
+</head>
+<body>
+  <div id="demo"></div>
+  <script type="module">
+    import { createApp } from 'vue'
+    import Tabs from './Tabs.vue'
+    // 仅在独立预览入口提供示例差异，生产组件沿用 Tauri。
+    import { mockIPC } from '@tauri-apps/api/mocks'
+    mockIPC((cmd, args) => {
+      if (cmd !== 'git_read') throw new Error('仅演示提交详情')
+      const change = {
+        'Tabs.vue': ['const panel = tabs[0]', 'const panel = active.value', 'focusTab(panel)'],
+        'tabs.css': ['height: 740px', 'height: 100dvh', 'overflow: auto'],
+        'desktop.css': ['padding: 8px', 'padding: 12px', 'gap: 6px'],
+        'model.ts': ['const tabs = []', 'const tabs = allPanels', 'export { tabs }'],
+        'README.md': ['打开应用', '打开桌面小贴士', '点击标题选择页签']
+      }[args.file]
+      return ['@@ -18 +18,2 @@', '-'+change[0], '+'+change[1], '+'+change[2]].join('\n')
+    })
+    createApp(Tabs).mount('#demo')
+  </script>
+</body>
+</html>

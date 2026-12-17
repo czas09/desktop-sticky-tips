@@ -1,10 +1,12 @@
 """Exercise the production UI in an isolated Chromium profile (start npm run dev first)."""
 import os
 import re
+from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
 def smoke(page):
+    page.add_init_script(path=Path(__file__).with_name('clipboard.js'))
     page.set_default_timeout(6000)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -35,13 +37,13 @@ def smoke(page):
     prompt = page.get_by_role('region', name='提示词片段')
     first = prompt.get_by_role('button', name='复制 周报速写助手')
     first.hover()
-    expect(page.get_by_role('tooltip')).to_contain_text('{{本周记录}}')
+    expect(first).to_have_attribute('title', re.compile('{{本周记录}}'))
     first.click()
-    expect(first.get_by_text('已复制', exact=True)).to_be_visible()
+    expect(prompt.get_by_text('已复制', exact=True)).to_be_visible()
     assert '{{本周记录}}' in page.evaluate('navigator.clipboard.readText()')
     first.click(modifiers=['Shift'])
     page.get_by_label('本周记录', exact=True).fill('试用记录')
-    page.get_by_role('button', name='复制', exact=True).click()
+    page.get_by_role('button', name='复制填写结果', exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
     assert '试用记录' in page.evaluate('navigator.clipboard.readText()')
     prompt.get_by_role('button', name='编辑 代码走查').click()
@@ -52,20 +54,40 @@ def smoke(page):
     expect(prompt.get_by_text('代码走查', exact=True)).to_have_count(0)
     page.get_by_role('button', name='撤销').click()
     expect(prompt.get_by_text('代码走查', exact=True)).to_be_visible()
-    prompt.get_by_role('textbox', name='搜索提示词').fill('边界条件')
+    prompt.get_by_role('searchbox', name='搜索提示词').fill('边界条件')
     expect(prompt.locator('.copy-card')).to_have_count(1)
 
     symbols_tab = page.get_by_role('tab', name='字符', exact=True)
     symbols_tab.click()
     symbols = page.get_by_role('region', name='字符复制')
     keys = symbols.get_by_role('button', name=re.compile('^复制 '))
-    values = '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ 🤔 T t Y y ★ ☆ ⭐ 🌟 🔴★ 🟠★ 🟡★ 🟢★ 🔵★ 🟣★ 🟤★'.split()
-    expect(keys).to_have_count(len(values))
-    for key, value in zip(keys.all(), values):
+    values = '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪️ ⚪ 🤔 T t Y y ★ ☆ ⭐ 🌟 🔴★ 🟠★ 🟡★ 🟢★ 🔵★ 🟣★ 🟤★'.split()
+    # 新分组可以排在预置分组之前，仍逐个检查原始按键及格式。
+    presets = symbols.locator('.symbol-body .symbol-key')
+    total = presets.count()
+    assert total > len(values)
+    original = []
+    for name in ['Emoji', '字母', '五角星']:
+        heading = symbols.get_by_role('heading', name=name, exact=True)
+        original.extend(heading.locator('..').locator('.symbol-key').all())
+    assert len(original) == len(values)
+    for key, value in zip(original, values):
         expect(key).to_have_text('★' if len(value) > 1 and value.endswith('★') else value)
         key.click()
         expect(key.get_by_label('已复制')).to_be_visible()
         assert page.evaluate('navigator.clipboard.readText()') == value
+        if value == '⚪️':
+            rich = page.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
+            assert page.evaluate('''circle => {
+                const ctx = document.createElement('canvas').getContext('2d')
+                return [12, 14, 16, 18, 21].every(size => {
+                    ctx.font = size + 'px Segoe UI'
+                    const a = ctx.measureText(circle), b = ctx.measureText('🟢')
+                    return ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight',
+                            'actualBoundingBoxAscent', 'actualBoundingBoxDescent'].every(k => a[k] === b[k])
+                })
+            }''', value)
+            assert '⚪️' in rich and 'brightness(' in rich, rich
     rich = page.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert '★' in rich and ('#94613d' in rich or '148, 97, 61' in rich), rich
     symbols.get_by_role('button', name='管理字符').click()
@@ -84,8 +106,8 @@ def smoke(page):
     page.reload()
     symbols_tab.click()
     expect(symbols.get_by_role('heading', name='自用')).to_be_visible()
-    symbols.get_by_role('button', name='复制 开发者').click()
-    expect(symbols.get_by_role('button', name='复制 开发者').get_by_label('已复制')).to_be_visible()
+    symbols.get_by_role('button', name='复制 开发者', exact=True).click()
+    expect(symbols.get_by_role('button', name='复制 开发者', exact=True).get_by_label('已复制')).to_be_visible()
     assert page.evaluate('navigator.clipboard.readText()') == '👩🏽‍💻'
     symbols.get_by_role('button', name='管理字符').click()
     symbols.get_by_label('当前分组').select_option(label='自用')
@@ -99,7 +121,7 @@ def smoke(page):
     symbols.get_by_role('button', name='完成管理').click()
     expect(symbols.get_by_role('heading', name='自用')).to_have_count(0)
     page.set_viewport_size({'width': 720, 'height': 570})
-    expect(tags).to_be_visible()
+    expect(tags).to_be_hidden()
     expect(symbols).to_be_visible()
     page.set_viewport_size({'width': 360, 'height': 570})
     expect(tags).to_be_hidden()
@@ -108,19 +130,19 @@ def smoke(page):
     page.get_by_role('tab', name='网址').click()
     bookmark = page.get_by_role('region', name='网址收藏夹')
     page.evaluate('navigator.clipboard.writeText("https://example.com/?a=1#test")')
-    bookmark.get_by_role('button', name='新建').click()
-    expect(page.get_by_label('网址', exact=True)).to_have_value('https://example.com/?a=1#test')
+    bookmark.get_by_role('button', name='新建', exact=True).click()
+    expect(page.get_by_role('dialog').get_by_label('网址', exact=True)).to_have_value('https://example.com/?a=1#test')
     page.get_by_label('名称', exact=True).fill('试用网址')
     page.get_by_label('备注', exact=True).fill('只记录在本地')
     page.get_by_role('button', name='保存', exact=True).click()
     entry = bookmark.get_by_role('button', name='复制 试用网址')
     entry.click()
-    expect(entry.get_by_text('已复制网址', exact=True)).to_be_visible()
+    expect(bookmark.get_by_text('已复制网址', exact=True)).to_be_visible()
     assert page.evaluate('navigator.clipboard.readText()') == 'https://example.com/?a=1#test'
 
     page.set_viewport_size({'width': 720, 'height': 570})
-    expect(page.locator('.workspace')).to_have_class('workspace split')
-    expect(tags).to_be_visible()
+    expect(page.locator('.workspace.split')).to_have_count(0)
+    expect(tags).to_be_hidden()
     expect(bookmark).to_be_visible()
     page.set_viewport_size({'width': 719, 'height': 570})
     expect(tags).to_be_hidden()
@@ -130,14 +152,26 @@ def smoke(page):
     page.set_viewport_size({'width': 380, 'height': 570})
     expect(page.get_by_role('tab', name='网址')).to_have_attribute('aria-selected', 'true')
     page.get_by_role('button', name='设置', exact=True).click()
-    page.get_by_label('外观').select_option('dark')
+    settings = page.get_by_role('dialog', name='窗口设置')
+    expect(settings.get_by_role('button', name='保存设置')).to_be_disabled()
+    settings.get_by_role('button', name='浅色').click()
+    expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+    settings.get_by_role('slider').press('Home')
+    expect(settings.get_by_text('60%', exact=True)).to_be_visible()
+    expect(settings.get_by_text('2 项未保存')).to_be_visible()
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.keyboard.press('Escape')
+    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    expect(page.get_by_role('button', name='设置', exact=True)).to_be_focused()
+    page.get_by_role('button', name='设置', exact=True).click()
+    settings.get_by_role('button', name='浅色').click()
     page.get_by_role('button', name='保存设置').click()
-    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
-    page.wait_for_function("JSON.parse(localStorage.getItem('sticky-tips-preview')).settings.theme === 'dark'")
+    expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+    page.wait_for_function("JSON.parse(localStorage.getItem('sticky-tips-preview')).settings.theme === 'light'")
     page.reload()
-    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    expect(page.locator('html')).to_have_attribute('data-theme', 'light')
     page.get_by_role('tab', name='网址').click()
-    expect(bookmark.get_by_text('试用网址', exact=True)).to_be_visible()
+    expect(bookmark.get_by_role('button', name='复制 试用网址', exact=True)).to_be_visible()
     # An intentionally empty library survives reload. Older files without the field get presets.
     def replace_groups(js):
         page.evaluate("""() => { const k = 'sticky-tips-preview'; const data = JSON.parse(localStorage[k]);
@@ -146,10 +180,10 @@ def smoke(page):
         symbols_tab.click()
     replace_groups('data.symbolGroups = []')
     expect(keys).to_have_count(0)
-    replace_groups('delete data.symbolGroups')
-    expect(keys).to_have_count(len(values))
+    replace_groups('delete data.symbolGroups; delete data.settings.extendedSymbols')
+    expect(presets).to_have_count(total)
     page.get_by_role('tab', name='网址').click()
-    expect(bookmark.get_by_text('试用网址', exact=True)).to_be_visible()
+    expect(bookmark.get_by_role('button', name='复制 试用网址', exact=True)).to_be_visible()
 
     page.get_by_role('tab', name='启动').click()
     launch = page.get_by_role('region', name='本地项目启动')
@@ -190,12 +224,12 @@ def smoke(page):
     # 提醒页签不提供搜索
     expect(page.get_by_role('button', name='搜索')).to_be_disabled()
     assert not errors, errors
-    print('PASS: todo, snippets, bookmark, symbols, launch, reminder, clipboard, action isolation, dual pane, theme and reload')
+    print('PASS: todo, snippets, bookmark, symbols, launch, reminder, clipboard, action isolation, single pane, theme and reload')
 
 
 if __name__ == '__main__':
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=os.environ.get('STICKY_TIPS_TEST_BROWSER', 'msedge'))
-        context = browser.new_context(viewport={'width': 380, 'height': 570}, permissions=['clipboard-read', 'clipboard-write'])
+        context = browser.new_context(viewport={'width': 380, 'height': 570})
         smoke(context.new_page())
         browser.close()

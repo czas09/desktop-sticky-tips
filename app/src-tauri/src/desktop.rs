@@ -181,7 +181,7 @@ fn register_shortcut(
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _, event| {
             if event.state == ShortcutState::Pressed {
-                window_action(app, toggle);
+                window_action(app, toggle_shortcut);
             }
         })
 }
@@ -230,6 +230,23 @@ fn window_action(app: &AppHandle, action: fn(&WebviewWindow) -> Result<(), Strin
                 eprintln!("{error}");
             }
         });
+    }
+}
+
+fn toggle_shortcut(window: &WebviewWindow) -> Result<(), String> {
+    // WebView2 子窗口可能持有键盘焦点，使用顶层前台窗口判断，不影响托盘的显示/隐藏语义。
+    #[cfg(windows)]
+    let focused = {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        // SAFETY: GetForegroundWindow 无参数，返回的句柄仅用于比较。
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == hwnd.0 }
+    };
+    #[cfg(not(windows))]
+    let focused = window.is_focused().map_err(|_| "无法读取窗口焦点。")?;
+    if focused {
+        toggle(window)
+    } else {
+        show(window)
     }
 }
 

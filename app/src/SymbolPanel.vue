@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, Settings2, X } from 'lucide-vue-next'
-import type { SymbolEntry, SymbolGroup } from './symbols'
+import { History, Check, Settings2, X } from 'lucide-vue-next'
+import { grayCircleFilter, type SymbolEntry, type SymbolGroup } from './symbols'
 
-defineProps<{ copied: Set<string> }>()
+const props = defineProps<{ copied: Set<string>, copyEntry: (entry:SymbolEntry) => Promise<boolean> }>()
 const groups = defineModel<SymbolGroup[]>('groups', { required: true })
-const emit = defineEmits<{ copy: [entry: SymbolEntry] }>()
+const recent = ref<string[]>([])
+const recentEntries = computed(() => {
+  const entries = groups.value.flatMap(group => group.entries)
+  return recent.value.flatMap(value => entries.find(entry => entry.value === value) ?? [])
+})
+async function copy(entry: SymbolEntry) {
+  if (await props.copyEntry(entry)) {
+    recent.value = [entry.value, ...recentEntries.value.map(item => item.value).filter(value => value !== entry.value)].slice(0, 6)
+  }
+}
 const managing = ref(false)
 const selectedId = ref('')
 const current = computed(() => groups.value.find(group => group.id === selectedId.value) ?? groups.value[0])
@@ -59,9 +68,20 @@ function submit() {
 <template>
   <section class="pane" aria-label="字符复制">
     <div class="widget-toolbar symbol-toolbar">
+      <h2 v-if="!managing"><History :size="15"/> 最近使用</h2>
       <button type="button" class="secondary-btn manage-btn" :aria-pressed="managing" @click="toggleManager">
         <component :is="managing ? Check : Settings2" :size="14" />{{ managing ? '完成管理' : '管理字符' }}
       </button>
+    </div>
+    <div v-if="!managing" class="symbol-recent">
+      <div v-if="recentEntries.length" class="symbol-grid">
+        <button v-for="entry in recentEntries" :key="entry.value" class="symbol-key" type="button"
+          :title="entry.label" :aria-label="`再次复制 ${entry.label}`" @click="copy(entry)">
+          <span :style="{color:entry.starColor,filter:entry.circleColor ? grayCircleFilter : undefined}">{{entry.starColor?'★':entry.value}}</span>
+          <Check v-if="copied.has(entry.value)" class="key-mark" :size="12" aria-label="已复制" />
+        </button>
+      </div>
+      <p v-else>单击字符即可复制，最近使用的字符会显示在这里。</p>
     </div>
     <div v-if="managing" class="widget-body symbol-body">
       <div class="group-actions">
@@ -93,19 +113,19 @@ function submit() {
       <div v-if="current && action === 'add'" class="symbol-grid">
         <button v-for="entry in current.entries" :key="entry.value" class="symbol-key" type="button"
           :aria-label="`删除 ${entry.label}`" :title="`删除 ${entry.label}`" @click="removeEntry(entry)">
-          <span :style="{ color: entry.starColor }">{{ entry.starColor ? '★' : entry.value }}</span><X class="key-mark" :size="12" />
+          <span :style="{ color: entry.starColor, filter: entry.circleColor ? grayCircleFilter : undefined }">{{ entry.starColor ? '★' : entry.value }}</span><X class="key-mark" :size="12" />
         </button>
       </div>
     </div>
     <div v-else class="widget-body symbol-body">
       <p v-if="!groups.length">在「管理字符」中新建第一个分组。</p>
-      <div v-for="group in groups" :key="group.id">
+      <div v-for="group in groups" :key="group.id" :class="{punctuation: group.id === 'punctuation'}">
         <h2>{{ group.title }}</h2>
         <p v-if="!group.entries.length">暂无字符</p>
         <div class="symbol-grid">
           <button v-for="entry in group.entries" :key="entry.value" type="button" class="symbol-key"
-            :aria-label="`复制 ${entry.label}`" :title="entry.starColor ? `${entry.label}（纯文本：${entry.value}）` : entry.label" @click="emit('copy', entry)">
-            <span :style="{ color: entry.starColor }">{{ entry.starColor ? '★' : entry.value }}</span>
+            :aria-label="`复制 ${entry.label}`" :title="entry.starColor || entry.circleColor ? `${entry.label}（纯文本：${entry.value}）` : entry.label" @click="copy(entry)">
+            <span :style="{ color: entry.starColor, filter: entry.circleColor ? grayCircleFilter : undefined }">{{ entry.starColor ? '★' : entry.value }}</span>
             <Check v-if="copied.has(entry.value)" class="key-mark" :size="12" aria-label="已复制" />
           </button>
         </div>
@@ -115,15 +135,22 @@ function submit() {
 </template>
 
 <style scoped>
-.symbol-toolbar { align-items: flex-end; }
+.symbol-toolbar { flex-direction:row; align-items:center; justify-content:space-between }
+.symbol-toolbar h2 { display:flex; align-items:center; gap:6px; margin:0; color:var(--accent-primary) }
+.symbol-recent { margin:0 14px 12px }
+.symbol-recent button { background:var(--accent-soft); border-color:var(--border-strong) }
+.manage-btn { margin-left:auto }
+.punctuation .symbol-key, .symbol-recent .symbol-key { font-size:17px; padding:0 1px; letter-spacing:1px }
+.punctuation button[title*="引号"]:not([title*="直角"]) span,
+.symbol-recent button[title*="引号"]:not([title*="直角"]) span { font:19px Consolas,monospace; letter-spacing:4px; text-indent:4px }
 .manage-btn, .group-actions { display: flex; align-items: center; gap: 6px; }
 .group-actions { flex-wrap: wrap; }
 .group-actions select { max-width: 100%; }
 .symbol-form { display: grid; gap: 8px; }
 .symbol-body { gap: 14px; }
 h2, p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
-h2 { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
-.symbol-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+h2 { margin-bottom: 6px; font-size: 13px; color:var(--accent-primary); font-weight: 600; }
+.symbol-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .symbol-key {
   position: relative; height: 44px; border: 1px solid var(--border-subtle); border-radius: 8px;
   background: var(--surface-card); color: var(--text-primary); font-size: 21px; cursor: pointer;

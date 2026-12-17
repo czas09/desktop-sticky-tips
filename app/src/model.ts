@@ -1,9 +1,20 @@
-import { defaultSymbolGroups, type SymbolGroup } from './symbols'
+import { extendSymbols, defaultSymbolGroups, type SymbolGroup } from './symbols'
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
-export type CopyPanelKind = 'prompt' | 'bookmark' | 'command'
+export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
 export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git'
-export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令' } satisfies Record<CopyPanelKind, string>
+export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }]
+export interface TabSetting { id: Panel, visible: boolean }
+export function tabSettings(saved?: TabSetting[]): TabSetting[] {
+  const remaining = new Set(allPanels.map(panel => panel.id))
+  const tabs = Array.isArray(saved) ? saved.filter(tab => remaining.delete(tab?.id))
+    .map(tab => ({ id: tab.id, visible: tab.visible !== false })) : []
+  for (const id of remaining) tabs.push({ id, visible: true })
+  if (!tabs.some(tab => tab.visible)) return tabSettings()
+  return tabs
+}
+
 export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
   id: string
@@ -27,6 +38,7 @@ export interface SnippetItem {
   updatedAt: number
 }
 export interface BookmarkItem {
+  skipMetadata?: boolean
   id: string
   title: string
   url: string
@@ -88,30 +100,36 @@ export function repeatLabel(item: Pick<ReminderItem, 'repeat' | 'days' | 'date' 
 /**
  * 某条提醒的下一次触发：返回展示文案与真实触发时刻。
  *
- * 与 Rust 侧 `next_occurrence` 的判定保持一致：
+ * 与 Rust 侧 `occurrence` 的判定保持一致：
  * - 仅一次看日期
  * - 每天看星期
  * - 每月按真实日历逐日匹配（29/30/31 号在没有该日期的月份自动跳过，「月末」= 当月最后一天）
  *
  * 且今天该时刻已过时会继续往后找。
  */
-export function nextOccurrenceDetail(item: ReminderItem, now = new Date()): { text: string, at: number } | null {
+export function nextOccurrenceDetail(item: Pick<ReminderItem, 'time'|'repeat'|'date'|'days'|'monthDays'|'monthEnd'>, now = new Date()): { text: string, at: number } | null {
   const [hour, minute] = item.time.split(':').map(part => Number(part))
   if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null
   if (hour > 23 || minute > 59) return null
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const current = now.getHours() * 60 + now.getMinutes()
+  if (item.repeat === 'once') {
+    const date = new Date(item.date + 'T' + item.time)
+    if (!Number.isFinite(date.getTime()) || date <= now || todayDate(date) !== item.date) return null
+    const tomorrow = new Date(today)
+    tomorrow.setDate(today.getDate() + 1)
+    const day = item.date === todayDate(today) ? '今天' : item.date === todayDate(tomorrow) ? '明天' : item.date
+    return { text: day + ' ' + item.time, at: date.getTime() }
+  }
   // 月度提醒的搜索窗口要跨月，62 天足够覆盖两个月边界
   const span = item.repeat === 'monthly' ? 62 : 7
   for (let offset = 0; offset <= span; offset++) {
     const date = new Date(today)
     date.setDate(today.getDate() + offset)
     const weekday = date.getDay() === 0 ? 7 : date.getDay()
-    const matches = item.repeat === 'once'
-      ? item.date === todayDate(date)
-      : item.repeat === 'monthly'
-        ? monthlyHit(item, date)
-        : !item.days.length || item.days.includes(weekday)
+    const matches = item.repeat === 'monthly'
+      ? monthlyHit(item, date)
+      : !item.days.length || item.days.includes(weekday)
     if (!matches) continue
     if (offset === 0 && hour * 60 + minute <= current) continue
     const at = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute).getTime()
@@ -175,7 +193,21 @@ export const isValidReminderTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$
 export const todayDate = (date = new Date()) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
+export interface LibraryGroups {
+  names: string[]
+  folded: string[]
+}
+export const categoryName = (item: {category:string}) => item.category?.trim() || '未分类'
+export function libraryGroups(settings: AppSettings, kind: CopyPanelKind, items: {category:string}[]): LibraryGroups {
+  const saved = settings.libraries?.[kind]
+  const names = unique([...(saved?.names ?? []), ...items.map(categoryName)])
+  return { names: names.length ? names : ['未分类'], folded: saved?.folded ?? [] }
+}
+
 export interface AppSettings {
+  libraries?: Partial<Record<CopyPanelKind, LibraryGroups>>
+  extendedSymbols?: boolean
+  tabs?: TabSetting[]
   theme: Theme
   opacity: number
   alwaysOnTop: boolean
@@ -189,9 +221,10 @@ export interface AppData {
   todos: TodoItem[]
   prompts: SnippetItem[]
   commands: SnippetItem[]
+  paths: SnippetItem[]
   symbolGroups: SymbolGroup[]
   bookmarks: BookmarkItem[]
-  git?: { paths: string[], current: string }
+  git?: { paths: string[], current: string, worktrees?: string[], syncMinutes?: number }
   reminders: ReminderItem[]
   settings: AppSettings
 }
@@ -247,7 +280,7 @@ export function initialData(directory = ''): AppData {
   const now = Date.now()
   return {
     version: 1,
-    settings: { theme: 'dark', opacity: 1, alwaysOnTop: true, dockEdgeHide: true, globalHotkey: 'Alt+Space', autoHideAfterCopy: false, dataDir: directory },
+    settings: { extendedSymbols: true, theme: 'dark', opacity: 1, alwaysOnTop: true, dockEdgeHide: true, globalHotkey: 'Alt+Space', autoHideAfterCopy: false, dataDir: directory },
     todos: [
       ['整理 Q4 需求评审文档', 'red', ['工作', '紧急']], ['跟进设计稿走查意见', 'amber', ['跟进']],
       ['核对本周项目排期', 'blue', ['今天', '工作']], ['更新项目知识库', 'green', ['工作']],
@@ -260,6 +293,7 @@ export function initialData(directory = ''): AppData {
       ['中英互译', '翻译', '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}'],
     ].map(([title, category, content], order) => ({ id: crypto.randomUUID(), title, category, content, pinned: order === 0, order, useCount: 0, updatedAt: now })),
     commands: [],
+    paths: [],
     reminders: [
       ['晨间拉伸与喝水', '07:30', [1, 2, 3, 4, 5, 6, 7], [] as number[], false],
       ['周会前整理进度', '10:00', [1, 2, 3, 4, 5], [] as number[], false],
@@ -269,7 +303,7 @@ export function initialData(directory = ''): AppData {
       time: time as string, days: days as number[], monthDays: monthDays as number[], monthEnd: monthEnd as boolean,
       repeat: (monthDays as number[]).length || (monthEnd as boolean) ? 'monthly' as ReminderRepeat : 'daily' as ReminderRepeat,
       date: '', enabled: true, lastFiredAt: 0, order, updatedAt: now })),
-    symbolGroups: defaultSymbolGroups(),
+    symbolGroups: extendSymbols(defaultSymbolGroups()),
     bookmarks: [
       ['Microsoft Learn', 'https://learn.microsoft.com/zh-cn/', '文档', 'MS', '#0f6cbd'],
       ['MDN Web 文档', 'https://developer.mozilla.org/zh-CN/', '开发', 'MDN', '#374785'],

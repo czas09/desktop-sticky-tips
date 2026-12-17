@@ -3,3 +3,6 @@
 .env
 .env.*
 sticky-tips.json
+*.sqlite3*
+sticky-tips.*.bak
+sticky-import-*

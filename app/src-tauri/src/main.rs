@@ -1,11 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bridge;
+mod db;
 mod desktop;
 mod git;
 mod launcher;
 mod metadata;
+mod paths;
 mod reminder;
 mod storage;
+mod tools;
+mod wire;
 
 use tauri::AppHandle;
 use tauri_plugin_shell::ShellExt;
@@ -39,21 +44,28 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .manage(storage::Store::default())
+        .manage(db::Store::default())
         .manage(reminder::Reminders::default())
         .setup(|app| {
             desktop::setup(app.handle())?;
+            bridge::start(app.handle().clone());
             reminder::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            storage::load_data,
-            storage::save_data,
-            storage::change_data_directory,
+            bridge::mcp_admin,
+            db::export_backup,
+            db::recover_data,
+            db::directory_summary,
+            db::data_sequence,
+            db::load_data,
+            db::apply_changes,
+            db::change_data_directory,
             metadata::page_metadata,
             exit_app,
             show_window,
             open_bookmark,
+            paths::reveal_path,
             launcher::list_projects,
             launcher::launch_project,
             desktop::configure_window,
@@ -61,7 +73,7 @@ fn main() {
             desktop::hide_window,
             desktop::set_compact_window,
             git::git_read,
-            reminder::sync_reminders,
+            git::git_sync_main,
             reminder::next_reminder,
             reminder::test_reminder,
         ])
