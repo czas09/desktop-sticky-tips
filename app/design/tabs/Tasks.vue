@@ -23,7 +23,7 @@ function toggle(t:typeof tasks.value[number]){
   <section aria-label="待办清单">
     <div class="scene progress">
       <div><b>清单进度</b><strong>{{ done }} / {{ tasks.length }}</strong></div>
-      <div class="ring" :style="{ '--ratio':done/tasks.length }"><Check/></div>
+      <div class="ring" :style="{ '--task-ratio':done/tasks.length }"><Check/></div>
     </div>
     <form class="bar" @submit.prevent="add"><Plus/><input v-model="draft" placeholder="添加待办" aria-label="添加待办"><button title="添加" :disabled="!draft.trim()"><CornerDownLeft/></button></form>
     <button v-if="tag" class="accent" @click="tag=''"><ListFilter/>清除筛选 · #{{ tag }}</button>
