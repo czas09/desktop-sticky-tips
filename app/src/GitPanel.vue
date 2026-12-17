@@ -21,6 +21,25 @@ const repo = shallowRef<Snapshot>()
 const busy = ref(false)
 const error = ref('')
 const selected = ref<Commit>()
+const back = ref<HTMLButtonElement>()
+async function returnToGraph() {
+  const id = view.value === 'detail' ? selected.value?.id : undefined
+  view.value='graph'
+  error.value=''
+  if (!repo.value) void refresh()
+  await nextTick()
+  restoreScroll()
+  if (id && list.value) {
+    const row = [...list.value.querySelectorAll<HTMLButtonElement>('[data-commit]')].find(el=>el.dataset.commit===id)
+    row?.focus({ preventScroll:true })
+  }
+}
+watch([view,busy], async ([next,pending])=>{
+  if (next==='detail' && !pending) {
+    await nextTick()
+    back.value?.focus()
+  }
+})
 const summary = shallowRef<Record<string, string>>()
 const query = ref('')
 const list = ref<HTMLElement>()
@@ -203,7 +222,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
 </script>
 
 <template>
-  <section class="pane git" aria-label="Git 仓库">
+  <section class="pane git" aria-label="Git 仓库" @keydown.esc="view==='detail' && !busy && returnToGraph()">
     <div class="bar">
       <template v-if="view === 'graph'">
         <select :value="current" :disabled="busy" aria-label="切换仓库" :title="current" @change="switchRepo">
@@ -212,7 +231,7 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <button title="仓库设置" :disabled="busy" @click="view = 'settings'; error = ''"><Settings :size="16"/></button>
       </template>
       <template v-else>
-        <button v-if="current" title="返回泳道图" :disabled="busy" @click="view = 'graph'; error = ''; if (!repo) refresh()"><ArrowLeft :size="16"/></button>
+        <button v-if="current" ref="back" title="返回泳道图" :disabled="busy" @click="returnToGraph"><ArrowLeft :size="16"/>返回泳道图</button>
         <strong>{{ view === 'settings' ? '仓库设置' : view === 'trees' ? '工作树' : view === 'refs' ? '分支与标签' : selected?.id === working ? '本地更改' : '提交详情' }}</strong>
       </template>
       <button v-if="current && view !== 'settings'" title="刷新本地记录" :disabled="busy" @click="refresh()"><RefreshCw :size="15"/></button>
@@ -278,12 +297,12 @@ onUnmounted(() => { alive = false; clearInterval(timer) })
         <button v-if="query" @click="findNext">{{ matches.length }} 项 ↓</button>
         <button v-else @click="locateHead">HEAD</button>
       </div>
-      <div ref="list" class="scroll" @scroll="list?.clientHeight && (offset = list.scrollTop)">
+      <div ref="list" class="scroll git-history" @scroll="list?.clientHeight && (offset = list.scrollTop)">
         <p v-if="!rows.length">仓库暂无提交或更改</p>
         <div :style="{ height: rows.length * 52 + 'px' }">
           <div :style="{ transform: 'translateY(' + start * 52 + 'px)' }">
             <button v-for="({commit:c,paths:lines,width,cx,color,marker},i) in rows.slice(start,start+60)" :key="c.id"
-              class="row" :class="{ hit: matches.includes(start+i) }" :disabled="busy" @click="detail(c)">
+              class="row" :class="{ hit: matches.includes(start+i) }" :disabled="busy" :data-commit="c.id" @click="detail(c)">
               <svg :width="width" height="52" :viewBox="'0 0 '+width+' 52'" preserveAspectRatio="none" aria-hidden="true">
                 <path v-for="(line,j) in lines" :key="j" :d="line.d" :stroke="line.color" fill="none" stroke-width="2" :stroke-dasharray="c.id === working ? '3 2' : undefined"/>
                 <circle :cx="cx" cy="26" r="4" :fill="c.id === working ? 'var(--panel-solid)' : color" :stroke="color"/>

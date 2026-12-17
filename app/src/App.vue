@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
 import { confirm, message } from '@tauri-apps/plugin-dialog'
+import CharacterMark from './CharacterMark.vue'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, nextReminder, onQuit, onReminderFired, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
-import { copyPanelNames, defaultGroups, fillVariables, initialData, nextReminderText as localNextReminderText, orderAfter, unique, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
+import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
+import { copyPanelNames, libraryGroups, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
@@ -18,15 +19,16 @@ import SettingsDrawer from './SettingsDrawer.vue'
 import { allPanels, tabSettings } from './model'
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
-const wide = ref(innerWidth >= 720)
+const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
+  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder }
+const tabMenu = ref<HTMLDialogElement>()
+const libraries = ['prompt','bookmark','command','path'] as const
+const copyPanels = new Map<CopyPanelKind, InstanceType<typeof CopyPanel>>()
+const variable = ref('')
+const bodyInput = ref<HTMLTextAreaElement>()
 const compact = ref(innerHeight < 100)
 const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
-const promptPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
-const bookmarkPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
-const pathPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
-const commandPanel = ref<InstanceType<typeof CopyPanel> | null>(null)
 const ready = ref(false)
-const nextReminderText = ref<string | null>(null)
 const loadError = ref('')
 const saveError = ref('')
 const editor = ref<Editor | null>(null)
@@ -37,7 +39,6 @@ const dialogError = ref('')
 const copied = ref(new Set<string>())
 const copyTimers = new Map<string, number>()
 const iconAttempts = new Map<string, string>()
-const fill = ref<{ item: SnippetItem, keys: string[], values: Record<string, string> } | null>(null)
 const toast = ref<{ text: string, undo?: () => void } | null>(null)
 let toastTimer: number | undefined
 let hideTimer: number | undefined
@@ -45,14 +46,8 @@ let quitListener: (() => void) | undefined
 let quitting = false
 let writeQueue = Promise.resolve()
 const night = matchMedia('(prefers-color-scheme: dark)')
-const other = ref<Exclude<Panel, 'todo'>>('prompt')
 const panels = computed(() => tabSettings(data.value.settings.tabs)
   .filter(tab => tab.visible).map(tab => allPanels.find(panel => panel.id === tab.id)!))
-const rightPanel = computed(() => {
-  if (active.value !== 'todo') return active.value
-  return panels.value.find(panel => panel.id === other.value)?.id ?? panels.value.find(panel => panel.id !== 'todo')?.id
-})
-const split = computed(() => wide.value && panels.value.some(panel => panel.id === 'todo') && !!rightPanel.value)
 watch(panels, list => {
   if (!list.some(panel => panel.id === active.value)) switchPanel(list[0].id)
 })
@@ -60,7 +55,6 @@ const effectiveTheme = computed(() => settings.value?.theme ?? data.value.settin
 const effectiveOpacity = computed(() => settings.value?.opacity ?? data.value.settings.opacity)
 
 function resize() {
-  wide.value = innerWidth >= 720
   compact.value = innerHeight < 100
 }
 function applyTheme() {
@@ -73,29 +67,12 @@ watch(effectiveTheme, applyTheme, { immediate: true })
 function dataCopy() { return JSON.parse(JSON.stringify(data.value)) as AppData }
 function enqueueSave() {
   const snapshot = dataCopy()
-  writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = ''; if (desktopMode) void pushReminders() }, error => { saveError.value = String(error) })
+  writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = '' }, error => { saveError.value = String(error) })
   return writeQueue
 }
 watch(data, () => {
   if (ready.value && !busySettings.value) void enqueueSave()
 }, { deep: true })
-watch(() => data.value.reminders, () => {
-  if (ready.value) void pushReminders()
-}, { deep: true })
-
-/** 把提醒列表同步给 Rust 调度器，并刷新「下一个提醒」的展示。 */
-async function pushReminders() {
-  try {
-
-    // 原生调度器给出权威结果；浏览器预览模式下它不可用，改用前端计算。
-    const native = await nextReminder()
-    nextReminderText.value = native ?? localNextReminderText(data.value.reminders ?? [])
-  } catch (error) {
-    // 浏览器预览模式没有原生调度器，忽略即可。
-    if (desktopMode) showToast(`提醒同步失败：${String(error)}`)
-    else nextReminderText.value = localNextReminderText(data.value.reminders ?? [])
-  }
-}
 
 /** 立即弹一条测试通知，确认系统通知通道可用。 */
 async function testNotification() {
@@ -149,7 +126,6 @@ async function initialize() {
     switchPanel(panels.value[0].id)
     await applyStoredSettings(data.value.settings)
     ready.value = true
-    await pushReminders()
     if (desktopMode || !snapshot.data) await enqueueSave()
   } catch (error) { loadError.value = String(error) }
 }
@@ -163,13 +139,12 @@ async function refreshExternal() {
     await writeQueue
     const pending = writeQueue
     const raw = await readLatest()
-    if (!raw || pending !== writeQueue || busySettings.value || saveError.value || document.querySelector('.overlay, .inline-edit')) return
+    if (!raw || pending !== writeQueue || busySettings.value || saveError.value || document.querySelector('.overlay, .inline-edit, dialog[open]')) return
     const latest = accept(raw)
     if (latest.data) {
       latest.data.settings.dataDir = latest.dataDir
       data.value = latest.data
       await nextTick()
-      await pushReminders()
     }
   } catch (error) { showToast(String(error)) }
   finally { refreshing = false }
@@ -187,7 +162,6 @@ onMounted(() => {
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
   void onQuit(() => { void quit() }).then(unlisten => { quitListener = unlisten })
-  void onReminderFired(() => { void pushReminders() })
   void initialize()
 })
 function flushWhenHidden() { if (document.hidden) void flush() }
@@ -202,19 +176,19 @@ onBeforeUnmount(() => {
 })
 function switchPanel(panel: Panel) {
   active.value = panel
-  if (panel !== 'todo' && panel !== 'launch' && panel !== 'reminder' && panel !== 'git') other.value = panel
+  tabMenu.value?.close()
   opacityPopover.value = false
 }
 function focusSearch() {
-  const panel = { todo: todoPanel, prompt: promptPanel, bookmark: bookmarkPanel, command: commandPanel, path: pathPanel, symbols: null, launch: null, reminder: null, git: null }[active.value]?.value
+  const panel = active.value === 'todo' ? todoPanel.value : copyPanels.get(active.value as CopyPanelKind)
   panel?.focusSearch()
 }
 function panelShortcut(event: KeyboardEvent) {
   if (event.ctrlKey || event.shiftKey || event.metaKey || event.defaultPrevented || event.isComposing) return
-  if (!ready.value || compact.value) return
+  if (!ready.value || compact.value || document.querySelector("dialog[open]")) return
   if (!event.altKey) {
     const target = event.target
-    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role=slider]'))) return
     const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
     const onTabs = target instanceof Element && target.closest('[role="tablist"]')
     if (!arrow && !(onTabs && (event.key === 'Home' || event.key === 'End'))) return
@@ -242,7 +216,7 @@ function tabKeys(event: KeyboardEvent) {
 function showToast(text: string, undo?: () => void) {
   window.clearTimeout(toastTimer)
   toast.value = { text, undo }
-  toastTimer = window.setTimeout(() => { toast.value = null }, undo ? 3000 : 4800)
+  toastTimer = window.setTimeout(() => { toast.value = null }, undo ? 5000 : 3200)
 }
 function undoToast() {
   const callback = toast.value?.undo
@@ -267,12 +241,15 @@ function remove(item: Item, kind: CopyPanelKind) {
   if ('url' in item) removeFrom(data.value.bookmarks, item)
   else removeFrom(snippets(kind), item)
 }
-async function copy(item: Item, shift: boolean, kind: CopyPanelKind) {
-  if ('url' in item) { await performCopy(item.url, item); return }
-  const keys = kind === 'prompt' && shift ? variables(item.content) : []
-  if (!keys.length) { await performCopy(item.content, item); return }
-  dialogError.value = ''
-  fill.value = { item, keys, values: Object.create(null) }
+function itemsFor(kind: CopyPanelKind) {
+  return kind === 'bookmark' ? data.value.bookmarks : snippets(kind)
+}
+function groupsFor(kind: CopyPanelKind) {
+  return libraryGroups(data.value.settings, kind, itemsFor(kind))
+}
+function saveGroups(kind: CopyPanelKind, next: LibraryGroups) {
+  const settings = data.value.settings
+  settings.libraries = { ...settings.libraries, [kind]: next }
 }
 async function performCopy(text: string, item?: Item, color?: string) {
   try { await clipboardWrite(text, color) }
@@ -284,29 +261,26 @@ async function performCopy(text: string, item?: Item, color?: string) {
   copyTimers.set(key, window.setTimeout(() => { copied.value.delete(key); copyTimers.delete(key) }, 1400))
   if (data.value.settings.autoHideAfterCopy) {
     window.clearTimeout(hideTimer)
-    hideTimer = window.setTimeout(() => { if (!editor.value && !settings.value && !fill.value) hideWindow() }, 180)
+    hideTimer = window.setTimeout(() => { if (!editor.value && !settings.value && !document.querySelector('.overlay, dialog[open]')) hideWindow() }, 180)
   }
   return true
-}
-async function submitFill() {
-  const form = fill.value
-  if (form && await performCopy(fillVariables(form.item.content, form.values), form.item)) fill.value = null
-  else dialogError.value = '复制失败，请重试'
 }
 async function openUrl(item: BookmarkItem) {
   if (!webUrl(item.url)) { showToast('网址无效，请编辑后重试'); return }
   try { await openBookmark(item.url) } catch (error) { showToast(`无法打开网址：${String(error)}`) }
 }
 function makeEditor(kind: Editor['kind'], item?: Item) {
+  variable.value = ''
   const bookmark = item && 'url' in item ? item : undefined
   editor.value = { kind, id: item?.id, title: item?.title ?? '', content: item && 'content' in item ? item.content : '',
-    category: item?.category ?? '', url: bookmark?.url ?? '', notes: bookmark?.notes ?? '', iconColor: bookmark?.iconColor ?? '#0f6cbd',
+    category: item ? item.category?.trim() || '未分类' : groupsFor(kind).names[0], url: bookmark?.url ?? '', notes: bookmark?.notes ?? '', iconColor: bookmark?.iconColor ?? '#0f6cbd',
     pinned: item?.pinned ?? false, faviconUrl: bookmark?.faviconUrl, lookup: false }
   dialogError.value = ''
   return editor.value
 }
-async function create(kind: Editor['kind']) {
+async function create(kind: Editor['kind'], category?: string) {
   const form = makeEditor(kind)
+  if (category) form.category = category
   if (kind !== 'bookmark') return
   try {
     const text = (await clipboardRead()).trim()
@@ -321,12 +295,22 @@ async function create(kind: Editor['kind']) {
   } catch { /* 剪贴板为空、无权限或站点不响应时保留手动录入。 */ }
   finally { form.lookup = false }
 }
-const categoryOptions = computed(() => {
-  const kind = editor.value?.kind
-  const items = kind && kind !== 'bookmark' ? snippets(kind) : data.value.bookmarks
-  const defaults = kind === 'prompt' ? defaultGroups : []
-  return unique([...defaults, ...items.map(item => item.category).filter(Boolean)])
-})
+const categoryOptions = computed(() => editor.value ? groupsFor(editor.value.kind).names : [])
+function insertVariable(name: string) {
+  const field = bodyInput.value
+  if (!field || !editor.value) return
+  name = name.trim()
+  if (!name || /[{}]/.test(name)) { dialogError.value = '请填写不含大括号的变量名'; return }
+  const token = '{{' + name + '}}'
+  if (field.value.length + token.length - (field.selectionEnd - field.selectionStart) > field.maxLength) {
+    dialogError.value = '正文已达到字数上限'
+    return
+  }
+  field.setRangeText(token, field.selectionStart, field.selectionEnd, 'end')
+  editor.value.content = field.value
+  variable.value = dialogError.value = ''
+  field.focus()
+}
 async function selectPath(directory: boolean) {
   const form = editor.value
   if (!form) return
@@ -355,7 +339,9 @@ function submitEditor() {
     title ||= path.split('\\').filter(Boolean).pop() || path
   }
   if (!title) { dialogError.value = '请填写名称'; return }
-  const fields = { title, category: form.category.trim(), pinned: form.pinned, updatedAt: Date.now() }
+  if (form.kind === 'prompt' && variable.value.trim()) { dialogError.value = '请先插入变量或清空变量名'; return }
+  const groups = groupsFor(form.kind)
+  const fields = { title, category: form.category.trim() || '未分类', pinned: form.pinned, updatedAt: Date.now() }
   if (form.kind !== 'bookmark') {
     if (!form.content.trim()) {
       dialogError.value = form.kind === 'command' ? '请填写指令内容' : '请填写提示词正文'
@@ -364,7 +350,10 @@ function submitEditor() {
     const items = snippets(form.kind)
     const existing = items.find(item => item.id === form.id)
     const entry = { ...fields, content: form.content }
-    if (existing) Object.assign(existing, entry)
+    if (existing) {
+      Object.assign(existing, entry)
+      if (form.kind === 'prompt') copyPanels.get('prompt')?.forget(existing.id)
+    }
     else items.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(items), useCount: 0 })
   } else {
     const url = form.url.trim()
@@ -375,15 +364,20 @@ function submitEditor() {
     if (existing) Object.assign(existing, entry)
     else data.value.bookmarks.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(data.value.bookmarks) })
   }
+  if (!groups.names.includes(fields.category)) groups.names = [...groups.names, fields.category]
+  groups.folded = groups.folded.filter(name => name !== fields.category)
+  saveGroups(form.kind, groups)
+  const items = itemsFor(form.kind)
+  copyPanels.get(form.kind)?.reveal(form.id ?? items[items.length-1].id)
   editor.value = null
 }
-watch([ready, active, split, rightPanel], () => {
-  if (ready.value && (active.value === 'bookmark' || (split.value && rightPanel.value === 'bookmark'))) {
+watch([ready, active], () => {
+  if (ready.value && active.value === 'bookmark') {
     for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
   }
 })
 watch(() => data.value.bookmarks.map(item => `${item.id}:${item.url}`).join('\n'), () => {
-  if (ready.value && (active.value === 'bookmark' || (split.value && rightPanel.value === 'bookmark'))) {
+  if (ready.value && active.value === 'bookmark') {
     for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
   }
 })
@@ -482,7 +476,7 @@ async function toggleCompact() {
 </script>
 
 <template>
-  <main class="sticky-widget" :class="{ 'is-wide': wide, 'is-compact': compact }" :style="{ '--surface-alpha': effectiveOpacity }" aria-label="Windows 桌面小贴士">
+  <main class="sticky-widget" :class="{ 'is-compact': compact }" :style="{ '--surface-alpha': effectiveOpacity }" aria-label="Windows 桌面小贴士">
     <header v-if="compact" class="compact-header" @mousedown="startWindowDrag">
       <span class="compact-grip" title="拖动窗口"><GripVertical :size="16" /></span>
       <button class="compact-restore" type="button" aria-label="展开桌面小贴士" title="展开桌面小贴士" @click="toggleCompact">
@@ -491,11 +485,11 @@ async function toggleCompact() {
         <ChevronDown :size="17" aria-hidden="true" />
       </button>
     </header>
-    <div v-show="!compact" class="full-window" :inert="!!settings">
+    <div v-show="!compact" class="full-window" :inert="!!settings || !!editor">
       <header class="widget-header" @mousedown="startWindowDrag">
-        <nav class="tab-group" role="tablist" aria-label="小贴士功能">
-          <button v-for="(panel, index) in panels" :title="`${panel.title} (Alt+${index + 1})`" :aria-keyshortcuts="`Alt+${index + 1}`" :id="`tab-${panel.id}`" :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id" :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)">{{ panel.title }}</button>
-        </nav>
+        <button class="current-panel" aria-label="全部页签" aria-haspopup="dialog" @click="tabMenu?.showModal()">
+          <component :is="icons[active]" :size="20"/>{{ allPanels.find(p => p.id === active)?.title }}<ChevronDown :size="15"/>
+        </button>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
           <button v-if="active !== 'symbols' && active !== 'git'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
@@ -506,20 +500,32 @@ async function toggleCompact() {
         </div>
       </header>
 
+      <nav class="tab-group" role="tablist" aria-label="小贴士功能" :style="{ '--count': panels.length, '--index': panels.findIndex(p=>p.id===active) }">
+        <button v-for="(panel, index) in panels" :title="`${panel.title} (Alt+${index + 1})`" :aria-label="panel.title" :aria-keyshortcuts="`Alt+${index+1}`" :id="`tab-${panel.id}`"
+          :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id"
+          :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)"><component :is="icons[panel.id]" :size="17"/></button>
+      </nav>
+      <dialog ref="tabMenu" class="panel-menu" aria-label="全部页签">
+        <header class="drawer-header"><h2>全部页签</h2><button class="icon-btn" aria-label="关闭" @click="tabMenu?.close()"><X :size="16"/></button></header>
+        <button class="panel-option" v-for="(p,i) in panels" :key="p.id" :aria-pressed="active===p.id" @click="focusPanel(p.id)">
+          <component :is="icons[p.id]" :size="17"/>{{ p.title }}<kbd>Alt + {{i+1}}</kbd>
+        </button>
+      </dialog>
       <div v-if="opacityPopover" class="opacity-popover" @keydown.esc="opacityPopover = false">
         <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
       </div>
-      <div v-if="ready" class="workspace" :class="{ split }">
-        <TodoPanel v-show="split || active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
-        <CopyPanel v-show="split ? rightPanel === 'prompt' : active === 'prompt'" ref="promptPanel" kind="prompt" :items="data.prompts" :copied="copied" @create="create('prompt')" @edit="makeEditor('prompt', $event)" @remove="remove($event, 'prompt')" @copy="(item, shift) => copy(item, shift, 'prompt')" />
-        <CopyPanel v-show="split ? rightPanel === 'bookmark' : active === 'bookmark'" ref="bookmarkPanel" kind="bookmark" :items="data.bookmarks" :copied="copied" @create="create('bookmark')" @edit="makeEditor('bookmark', $event)" @remove="remove($event, 'bookmark')" @copy="(item, shift) => copy(item, shift, 'bookmark')" @open="openUrl" />
-        <CopyPanel v-show="split ? rightPanel === 'command' : active === 'command'" ref="commandPanel" kind="command" :items="data.commands" :copied="copied" @create="create('command')" @edit="makeEditor('command', $event)" @remove="remove($event, 'command')" @copy="(item, shift) => copy(item, shift, 'command')" />
-        <CopyPanel v-show="split ? rightPanel === 'path' : active === 'path'" ref="pathPanel" kind="path" :items="data.paths" :copied="copied" @create="create('path')" @edit="makeEditor('path', $event)" @remove="remove($event, 'path')" @copy="(item, shift) => copy(item, shift, 'path')" @locate="locate" />
-        <LaunchPanel v-show="split ? rightPanel === 'launch' : active === 'launch'" />
-        <GitPanel :key="'git:' + data.settings.dataDir" v-show="rightPanel === 'git' && (split || active === 'git') && !compact" :visible="rightPanel === 'git' && (split || active === 'git') && !compact" v-model="data.git" @notify="showToast" />
-        <ReminderPanel v-show="split ? rightPanel === 'reminder' : active === 'reminder'" :items="data.reminders" :next-reminder="nextReminderText" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
-        <SymbolPanel v-show="split ? rightPanel === 'symbols' : active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" @copy="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
+      <div v-if="ready" class="workspace" :key="data.settings.dataDir">
+        <TodoPanel v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
+        <CopyPanel v-for="kind in libraries" :key="kind" v-show="active===kind" :kind="kind"
+          :ref="el => el ? copyPanels.set(kind,el as InstanceType<typeof CopyPanel>) : copyPanels.delete(kind)"
+          :items="itemsFor(kind)" :copied="copied" :groups="groupsFor(kind)" @groups="saveGroups(kind,$event)"
+          @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
+          @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
+        <LaunchPanel v-show="active === 'launch'" />
+        <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
+        <ReminderPanel v-show="active === 'reminder'" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
+        <SymbolPanel v-show="active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" :copy-entry="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button><button v-if="desktopMode" class="secondary-btn" @click="recoverBackup">选择 SQLite 备份</button></template>
@@ -528,7 +534,7 @@ async function toggleCompact() {
 
       <footer class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="saveError.includes('CONFLICT') ? reloadAfterConflict() : flush()">{{ saveError.includes('CONFLICT') ? '放弃草稿并重载' : '重试' }}</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点击卡片复制指令</span><span v-if="active === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span></template>
       </footer>
     </div>
 
@@ -546,9 +552,19 @@ async function toggleCompact() {
               <button type="button" class="secondary-btn" @click="selectPath(true)">选择文件夹</button>
             </div>
           </template>
-          <label v-else-if="editor.kind !== 'bookmark'" class="field">{{ editor.kind === 'command' ? '指令内容' : '正文' }}<textarea v-model="editor.content" :class="{ 'command-text': editor.kind === 'command' }" rows="5" maxlength="30000" required :placeholder="editor.kind === 'command' ? '输入指令，支持多行' : '使用 {{变量}} 为可快速替换的文本留空'"></textarea></label>
+          <label v-else-if="editor.kind !== 'bookmark'" class="field">{{ editor.kind === 'command' ? '指令内容' : '正文' }}<textarea ref="bodyInput" v-model="editor.content" :class="{ 'command-text': editor.kind === 'command' }" rows="5" maxlength="30000" required :placeholder="editor.kind === 'command' ? '输入指令，支持多行' : '使用 {{变量}} 为可快速替换的文本留空'"></textarea></label>
           <label v-else class="field">网址<input v-model="editor.url" type="url" required placeholder="https://example.com" @input="editor.faviconUrl = undefined"></label>
-          <label class="field">分组<input v-model="editor.category" list="category-list" maxlength="30" placeholder="输入或选择分组"><datalist id="category-list"><option v-for="group in categoryOptions" :key="group" :value="group" /></datalist></label>
+          <template v-if="editor.kind === 'prompt'">
+            <div class="tag-entry variable-entry">
+              <input v-model="variable" placeholder="变量名，如原文" aria-label="变量名" maxlength="100" @keydown.enter.prevent="!$event.isComposing && insertVariable(variable)">
+              <button type="button" class="secondary-btn" @click="insertVariable(variable)"><Braces :size="15"/> 插入变量</button>
+            </div>
+            <small>在正文光标处插入 <mark v-text="'{{变量名}}'"/>。点击下方名称可再次插入，同名变量只需填写一次。</small>
+            <div v-if="variables(editor.content).length" class="choices"><button v-for="key in variables(editor.content)" :key="key" type="button" class="filter-pill" @click="insertVariable(key)">{{key}}</button></div>
+          </template>
+          <small v-if="editor.kind === 'command'">每行一条指令。点击单行复制，或点击「全部」保留换行复制整组。</small>
+          <label class="field">分类<input v-model="editor.category" list="category-list" maxlength="30" placeholder="选择或输入新分类"><datalist id="category-list"><option v-for="group in categoryOptions" :key="group" :value="group" /></datalist></label>
+          <div class="choices"><button v-for="category in categoryOptions" :key="category" type="button" class="filter-pill" :class="{ 'is-active': editor.category === category }" @click="editor.category=category">{{category}}</button></div>
           <template v-if="editor.kind === 'bookmark'">
             <label class="field">备注<textarea v-model="editor.notes" rows="2" maxlength="1000" placeholder="可选"></textarea></label>
             <label class="setting-line">图标备用颜色<input v-model="editor.iconColor" type="color"></label>
@@ -557,15 +573,6 @@ async function toggleCompact() {
         </div>
         <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
         <div class="drawer-actions"><button type="button" class="secondary-btn" @click="editor = null">取消</button><button class="btn-primary">保存</button></div>
-      </form>
-    </div>
-
-    <div v-if="fill" class="overlay" @click.self="fill = null" @keydown.esc.stop="fill = null">
-      <form class="drawer" role="dialog" aria-modal="true" aria-label="填写提示词变量" @submit.prevent="submitFill">
-        <header class="drawer-header"><h2>填写变量</h2><button class="icon-btn" type="button" aria-label="关闭填写" @click="fill = null"><X :size="17"/></button></header>
-        <div class="drawer-body"><label v-for="(key, index) in fill.keys" :key="key" class="field">{{ key }}<textarea v-if="index === 0" v-model="fill.values[key]" v-focus rows="2"></textarea><textarea v-else v-model="fill.values[key]" rows="2"></textarea></label></div>
-        <p v-if="dialogError" class="form-error" role="alert">{{ dialogError }}</p>
-        <div class="drawer-actions"><button type="button" class="secondary-btn" @click="fill = null">取消</button><button class="btn-primary">复制</button></div>
       </form>
     </div>
 

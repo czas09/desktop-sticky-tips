@@ -49,3 +49,25 @@ export function defaultSymbolGroups(): SymbolGroup[] {
     { id: 'stars', title: '五角星', entries: stars },
   ])
 }
+
+const punctuation=[
+  ['“”','双引号'],['‘’','单引号'],['「」','直角引号'],['『』','双直角引号'],
+  ['《》','书名号'],['〈〉','单书名号'],
+  ['（）','圆括号'],['【】','方头括号'],['〔〕','六角括号'],['()','半角圆括号'],
+  ['[]','方括号'],['{}','花括号'],['""','半角双引号'],["''",'半角单引号'],
+  ['<>','尖括号'],['……','省略号'],['·','间隔号'],['、','顿号']
+]
+
+/** 补充新版内置分组一次。保留用户同名分组及已有顺序，删除后不再自动重建。 */
+export function extendSymbols(groups: SymbolGroup[]): SymbolGroup[] {
+  const additions: SymbolGroup[] = [
+    {id:'punctuation',title:'标点',entries:punctuation.map(([value,label])=>({value,label}))},
+    ...['箭头','数学','标记'].map((title,i)=>({
+    id:'symbols-'+i,title,
+    entries:Array.from(['←↑→↓↔↕↖↗↘↙⇠⇡⇢⇣⇄⇅⇒⇐⇔↩↪↵⤴⤵','±×÷≠≈∞≤≥∑∫√∆∈∩∪∅∀∃','★☆●○◎◆◇□■▲△▼✓✗※♡♥♧'][i],
+      value=>({value,label:value}))
+  }))
+  ]
+  const missing = additions.filter(group => !groups.some(g => g.title === group.title || g.id === group.id))
+  return [...missing.filter(g=>g.id==='punctuation'), ...groups, ...missing.filter(g=>g.id!=='punctuation')]
+}

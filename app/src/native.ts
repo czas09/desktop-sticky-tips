@@ -6,7 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { sendNotification } from '@tauri-apps/plugin-notification'
 import type { AppData, AppSettings } from './model'
 
-import { defaultSymbolGroups, grayCircle, grayCircleFilter, withSymbolDefaults } from './symbols'
+import { extendSymbols, defaultSymbolGroups, grayCircle, grayCircleFilter, withSymbolDefaults } from './symbols'
 
 const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
@@ -20,7 +20,11 @@ export type LaunchOutcome = { url: string, started: boolean }
 type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups'> & Partial<Pick<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups'>>) | null }
 
 function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
-  return { dataDir, data: data ? { ...data, paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups: data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups() } : null }
+  if (!data) return { dataDir, data: null }
+  const groups = data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups()
+  const symbolGroups = data.settings.extendedSymbols || !groups.length ? groups : extendSymbols(groups)
+  return { dataDir, data: { ...data, settings: { ...data.settings, extendedSymbols: true },
+    paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups } }
 }
 
 type Raw = StoredSnapshot & { uid: string, seq: number, versions: Record<string, Record<string, number>> }

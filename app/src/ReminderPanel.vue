@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { Bell, BellOff, CalendarClock, Check, Plus, Trash2, X } from 'lucide-vue-next'
+import { onReminderFired } from './native'
+import { computed, nextTick, ref, onBeforeUnmount } from 'vue'
+import { Bell, CalendarClock, Check, Plus, Trash2, X } from 'lucide-vue-next'
 import {
-  isValidReminderTime, repeatLabel, todayDate, weekdayFull, weekdayNames,
+  isValidReminderTime, nextOccurrenceDetail, repeatLabel, todayDate, weekdayFull, weekdayNames,
   type ReminderItem, type ReminderRepeat,
 } from './model'
 
@@ -19,7 +20,7 @@ type Draft = {
   enabled: boolean
 }
 
-const props = defineProps<{ items: ReminderItem[], nextReminder?: string | null }>()
+const props = defineProps<{ items: ReminderItem[] }>()
 const emit = defineEmits<{
   notify: [message: string, undo?: () => void]
   'test-notification': []
@@ -28,6 +29,30 @@ const emit = defineEmits<{
 const filter = ref<Filter>('all')
 const draft = ref<Draft | null>(null)
 const error = ref('')
+const clock = ref(new Date())
+const refresh = () => { clock.value = new Date() }
+const tick = window.setInterval(refresh, 15000)
+const fired = onReminderFired(refresh)
+window.addEventListener('focus',refresh)
+onBeforeUnmount(()=>{
+  window.clearInterval(tick)
+  window.removeEventListener('focus',refresh)
+  void fired.then(stop=>stop())
+})
+const upcoming = computed(() => {
+  let best: { item:ReminderItem, at:number, text:string } | undefined
+  for (const item of props.items) {
+    if (!item.enabled) continue
+    const next = nextOccurrenceDetail(item,clock.value)
+    if (next && (!best || next.at < best.at)) best={ item, ...next }
+  }
+  return best
+})
+const preview = computed(() => {
+  const form = draft.value
+  if (!form || !isValidReminderTime(form.time) || (form.repeat==='daily' && !form.days.length)) return null
+  return nextOccurrenceDetail(form,clock.value)
+})
 
 const visible = computed(() => {
   if (filter.value === 'on') return props.items.filter(item => item.enabled)
@@ -43,6 +68,7 @@ const emptyHint = computed(() => {
 })
 
 function toggle(item: ReminderItem) {
+  refresh()
   item.enabled = !item.enabled
   item.updatedAt = Date.now()
   emit('notify', item.enabled ? `已开启「${item.label || '未命名提醒'}」` : `已暂停「${item.label || '未命名提醒'}」`)
@@ -58,6 +84,7 @@ function remove(item: ReminderItem) {
 }
 
 function openEditor(item?: ReminderItem) {
+  refresh()
   error.value = ''
   draft.value = item
     ? { id: item.id, label: item.label, time: item.time, days: [...item.days],
@@ -133,6 +160,8 @@ function save() {
   if (form.repeat === 'daily' && !form.days.length) { error.value = '请至少选择一个星期'; return }
   if (form.repeat === 'monthly' && !form.monthDays.length && !form.monthEnd) { error.value = '请至少选择一个日期'; return }
   if (form.repeat === 'once' && !form.date) { error.value = '请选择触发日期'; return }
+  refresh()
+  if (!preview.value) { error.value='请选择未来的有效日期和时间'; return }
   const now = Date.now()
   const existing = form.id ? props.items.find(item => item.id === form.id) : undefined
   if (existing) {
@@ -159,6 +188,10 @@ function weekdayState(item: ReminderItem) {
 <template>
   <section class="pane reminder-pane" aria-label="每日提醒">
     <div class="widget-toolbar">
+      <div class="paper next-reminder">
+        <b><Bell :size="15"/>{{ upcoming?'下次提醒 · '+upcoming.text.split(' ')[0]:'没有待触发的提醒' }}</b>
+        <div v-if="upcoming"><strong>{{upcoming.item.time}}</strong><span>{{upcoming.item.label}}</span></div>
+      </div>
       <div class="input-row">
         <div class="filter-row" style="flex:1">
           <div class="filter-pills">
@@ -175,9 +208,9 @@ function weekdayState(item: ReminderItem) {
     </div>
 
     <div class="widget-body">
-      <div class="card-list">
-        <article v-for="item in visible" :key="item.id" class="alarm-card" :class="item.enabled ? 'is-on' : 'is-off'">
-          <div class="alarm-main">
+      <div class="card-list alarm-list">
+        <article v-for="item in visible" :key="item.id" class="alarm-card" :class="{'is-on':item.enabled, 'is-off':!item.enabled, nextup:item===upcoming?.item}">
+          <button type="button" class="alarm-main" @click="openEditor(item)">
             <div class="alarm-time">{{ item.time }}</div>
             <div class="alarm-label">{{ item.label }}</div>
             <div class="alarm-meta">
@@ -190,7 +223,7 @@ function weekdayState(item: ReminderItem) {
               </template>
               <span class="alarm-tag">{{ weekdayState(item).text }}</span>
             </div>
-          </div>
+          </button>
           <div class="alarm-actions">
             <button class="action-icon-btn" type="button" title="编辑" :aria-label="`编辑 ${item.label}`" @click="openEditor(item)">
               <CalendarClock :size="14"/>
@@ -207,18 +240,6 @@ function weekdayState(item: ReminderItem) {
       </div>
       <p v-if="!visible.length" class="empty-state">{{ emptyHint }}</p>
 
-      <div v-if="props.nextReminder" class="alarm-next">
-        <CalendarClock :size="14"/>
-        <span>下一个提醒：<b>{{ props.nextReminder }}</b></span>
-      </div>
-      <div v-else-if="props.items.some(item => item.enabled)" class="alarm-next">
-        <BellOff :size="14"/>
-        <span>已开启的提醒暂无法计算下一次时间</span>
-      </div>
-      <div v-else class="alarm-next">
-        <BellOff :size="14"/>
-        <span>没有已开启的提醒</span>
-      </div>
     </div>
 
     <div v-if="draft" class="overlay" @click.self="closeEditor" @keydown.esc.stop="closeEditor">
@@ -236,13 +257,18 @@ function weekdayState(item: ReminderItem) {
           </label>
           <div class="field">重复方式
             <div class="repeat-row">
-              <button type="button" class="filter-pill" :class="{ 'is-active': draft.repeat === 'daily' }" @click="setRepeat('daily')">每天</button>
+              <button type="button" class="filter-pill" :class="{ 'is-active': draft.repeat === 'daily' }" @click="setRepeat('daily')">按周</button>
               <button type="button" class="filter-pill" :class="{ 'is-active': draft.repeat === 'monthly' }" @click="setRepeat('monthly')">每月</button>
               <button type="button" class="filter-pill" :class="{ 'is-active': draft.repeat === 'once' }" @click="setRepeat('once')">仅一次</button>
             </div>
           </div>
           <template v-if="draft.repeat === 'daily'">
             <div class="field">重复星期
+              <div class="choices">
+                <button class="filter-pill" type="button" @click="draft.days=[1,2,3,4,5]">工作日</button>
+                <button class="filter-pill" type="button" @click="draft.days=[1,2,3,4,5,6,7]">每天</button>
+                <button class="filter-pill" type="button" @click="draft.days=[6,7]">周末</button>
+              </div>
               <div class="day-picker">
                 <button v-for="(name, index) in weekdayNames" :key="name" type="button"
                   class="alarm-day" :class="{ 'is-on': draft.days.includes(index + 1) }"
@@ -259,8 +285,7 @@ function weekdayState(item: ReminderItem) {
                 class="month-day" :class="{ 'is-on': draft.monthDays.includes(day) }"
                 :aria-pressed="draft.monthDays.includes(day)"
                 :aria-label="day + ' 号'" @click="toggleMonthDay(day)">{{ day }}</button>
-            </div>
-            <div class="month-end-row">
+
               <button type="button" class="month-end" :class="{ 'is-on': draft.monthEnd }"
                 :aria-pressed="draft.monthEnd" aria-label="每月最后一天"
                 @click="draft.monthEnd = !draft.monthEnd"><span class="month-end-dot"></span>月末</button>
@@ -273,14 +298,15 @@ function weekdayState(item: ReminderItem) {
             </div>
           </div>
           <label v-else class="field">触发日期
-            <input v-model="draft.date" type="date" required aria-label="触发日期">
+            <input v-model="draft.date" type="date" :min="todayDate(clock)" required aria-label="触发日期">
           </label>
           <label class="setting-line">启用该提醒<input v-model="draft.enabled" class="todo-checkbox" type="checkbox"></label>
         </div>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>
         <div class="drawer-actions">
           <button type="button" class="secondary-btn" @click="closeEditor">取消</button>
-          <button class="btn-primary"><Check :size="14" style="margin-right:4px"/>保存</button>
+          <small class="preview-time">{{preview ? '下次 · '+preview.text:'请选择有效时间和日期'}}</small>
+          <button class="btn-primary" :disabled="!preview"><Check :size="14" style="margin-right:4px"/>保存</button>
         </div>
       </form>
     </div>

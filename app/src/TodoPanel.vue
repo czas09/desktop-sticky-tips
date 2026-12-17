@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { ChevronDown, ChevronRight, GripVertical, Pencil, Plus, SlidersHorizontal, Tags, X } from 'lucide-vue-next'
+import { Check, Pin, ChevronDown, ChevronRight, GripVertical, Pencil, Plus, SlidersHorizontal, Tags, X } from 'lucide-vue-next'
 import { colors, moveItem, orderAfter, parseTodo, unique, type PriorityColor, type TodoItem } from './model'
 import { scrollFilters, useSorting } from './sorting'
 
@@ -12,7 +12,8 @@ const draft = ref('')
 const search = ref('')
 const tag = ref('')
 const sort = ref<'manual' | 'priority' | 'created'>('manual')
-const completedOpen = ref(false)
+const completedOpen = ref(true)
+const done = computed(() => props.items.filter(item => item.completed).length)
 const showSearch = ref(false)
 const showPreset = ref(false)
 const presetColor = ref<PriorityColor>(null)
@@ -22,7 +23,7 @@ const tagQuery = ref('')
 const editing = ref('')
 const editValue = ref('')
 const settling = ref(new Set<string>())
-const list = ref<HTMLElement | null>(null)
+const list = ref<{ $el:HTMLElement } | null>(null)
 const queryInput = ref<HTMLInputElement | null>(null)
 const entry = ref<HTMLInputElement | null>(null)
 const tags = computed(() => unique(props.items.flatMap(item => item.tags)))
@@ -31,11 +32,12 @@ const priority: Record<string, number> = { red: 0, amber: 1, blue: 2, green: 3, 
 const matching = computed(() => props.items.filter(item => (!tag.value || item.tags.includes(tag.value))
   && [item.title, ...item.tags].some(field => field.toLowerCase().includes(search.value.trim().toLowerCase()))))
 const active = computed(() => matching.value.filter(item => !item.completed || settling.value.has(item.id)).sort((a, b) => {
+  if (a.pinned!==b.pinned) return Number(b.pinned)-Number(a.pinned)
   if (sort.value === 'priority') return (priority[a.color ?? ''] ?? 5) - (priority[b.color ?? ''] ?? 5) || a.order - b.order
   return sort.value === 'created' ? b.createdAt - a.createdAt : a.order - b.order
 }))
 const completed = computed(() => matching.value.filter(item => item.completed && !settling.value.has(item.id)).sort((a, b) => b.updatedAt - a.updatedAt))
-useSorting(list, (from, to) => {
+useSorting(computed(()=>list.value?.$el ?? null), (from, to) => {
   if (sort.value === 'manual') moveItem(props.items, active.value, from, to)
 })
 
@@ -43,10 +45,9 @@ function add() {
   const parsed = parseTodo(draft.value)
   if (!parsed.title) return
   const now = Date.now()
-  emit('add', { id: crypto.randomUUID(), title: parsed.title, tags: unique([...presetTags.value, ...parsed.tags]),
+  emit('add', { id: crypto.randomUUID(), title: parsed.title, tags: unique([...presetTags.value, ...parsed.tags, ...(tag.value ? [tag.value] : [])]),
     color: presetColor.value, completed: false, pinned: false, order: orderAfter(props.items), createdAt: now, updatedAt: now })
   draft.value = ''
-  if (tag.value && ![...presetTags.value, ...parsed.tags].includes(tag.value)) tag.value = ''
   search.value = ''
   showPreset.value = false
 }
@@ -96,8 +97,12 @@ defineExpose({ focusSearch })
 </script>
 
 <template>
-  <section class="pane" aria-label="待办事项">
+  <section class="pane tasks" aria-label="待办事项">
     <div class="widget-toolbar">
+      <div class="paper progress">
+        <div><b>清单进度</b><strong>{{done}} / {{items.length}}</strong></div>
+        <div class="ring" :style="{ '--task-ratio':done/(items.length || 1) }"><Check :size="23"/></div>
+      </div>
       <form class="input-row" @submit.prevent="add">
         <label class="input-box"><Plus :size="15"/><input ref="entry" v-model="draft" aria-label="添加待办" placeholder="添加待办，回车保存…" maxlength="300"></label>
         <button class="icon-btn toolbar-icon" type="button" title="预设高亮色和标签" aria-label="预设高亮色和标签" :aria-expanded="showPreset" @click="showPreset = !showPreset; tagQuery = ''"><SlidersHorizontal :size="16"/></button>
@@ -120,8 +125,9 @@ defineExpose({ focusSearch })
     </div>
 
     <div class="widget-body">
-      <div ref="list" class="card-list">
-        <article v-for="item in active" :key="item.id" class="todo-card sortable-item" :class="{ 'is-completed': item.completed }" :data-color="item.color" @contextmenu.prevent="picker = item; tagQuery = ''">
+      <h2 class="section-title">待处理 · {{ active.length }}</h2>
+      <TransitionGroup tag="div" name="task" class="card-list" ref="list">
+        <article v-for="item in active" :key="item.id" class="todo-card sortable-item" :data-pin="String(item.pinned)" :class="{ 'is-completed': item.completed }" :data-color="item.color" @contextmenu.prevent="picker = item; tagQuery = ''">
           <div class="todo-main">
             <input class="todo-checkbox" type="checkbox" :checked="item.completed" :aria-label="`完成 ${item.title}`" @change="toggle(item)">
             <div class="todo-content">
@@ -135,6 +141,7 @@ defineExpose({ focusSearch })
               </div>
             </div>
           </div>
+          <button class="tool-icon todo-pin" title="置顶待办" :aria-label="'置顶 '+item.title" :aria-pressed="item.pinned" @click="item.pinned=!item.pinned;item.updatedAt=Date.now()"><Pin :size="15"/></button>
           <div class="todo-hover-tools">
             <div class="todo-tool-row">
               <span v-if="sort === 'manual'" class="tool-icon drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
@@ -146,7 +153,7 @@ defineExpose({ focusSearch })
             </div>
           </div>
         </article>
-      </div>
+      </TransitionGroup>
       <p v-if="!active.length" class="empty-state">{{ search || tag ? '没有符合条件的待办' : '暂无待办，在上方添加一条' }}</p>
       <div class="completed-header">
         <button class="sort-trigger completed-toggle" :aria-expanded="completedOpen" @click="completedOpen = !completedOpen"><component :is="completedOpen ? ChevronDown : ChevronRight" :size="14"/>已完成 ({{ completed.length }})</button>

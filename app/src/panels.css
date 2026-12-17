@@ -1,0 +1,217 @@
+/* 业务页签沿用设置抽屉的色板，独立于设置页内部变量。 */
+.sticky-widget {
+  --paper-card:#fff9e2; --well:#f6e8b9; --ink:#332812; --sub:#624e26;
+  --fill:#f7c745; --field:#fffdf6; --field-line:#947637; --field-hint:#775e2d;
+  --soft:color-mix(in srgb,var(--fill) 15%,transparent);
+  font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;
+}
+[data-theme=dark] .sticky-widget {
+  --paper-card:#29292d; --well:#19191c; --ink:#f6f4ee; --sub:#b8b7ba;
+  --fill:#ffe34f; --field:#303036; --field-line:#83838e; --field-hint:#bdbdc7;
+}
+.full-window,.drawer,.undo-toast {
+  --text-primary:var(--ink); --text-secondary:var(--sub); --text-muted:var(--sub);
+  --text-placeholder:var(--field-hint); --surface-card:var(--paper-card);
+  --surface-input:var(--field); --accent-fill:var(--fill); --accent-primary-fg:#26200c;
+  --accent-soft:var(--soft);
+  color:var(--ink);
+}
+[data-theme=dark] :is(.full-window,.drawer,.undo-toast) { --accent-primary:#ffe34f }
+.widget-header { display:flex; flex:none; padding:9px 13px 8px; gap:3px }
+.header-actions { gap:2px }
+.drag-space { flex:1; min-width:12px; height:31px }
+.current-panel,.panel-option,.category h2 button,.entry-head button:not(.icon-btn),.snippet-body,.commands button,.alarm-main {
+  border:0; color:inherit; background:none; cursor:pointer; padding:0; border-radius:7px;
+}
+.current-panel {
+  display:flex; align-items:center; gap:8px; padding:3px 5px; font-size:18px;
+  font-weight:650; color:var(--accent-primary); -webkit-app-region:no-drag;
+}
+.current-panel:hover,.panel-option:hover { background:var(--surface-pill) }
+.current-panel .character-mark { width:22px; height:22px }
+.tab-group {
+  position:relative; isolation:isolate; flex:none; display:flex; align-items:stretch; gap:2px;
+  padding:4px; margin:0 15px 14px; border-radius:10px; background:var(--well);
+}
+.tab-group::before {
+  content:""; position:absolute; z-index:-1; top:4px; left:4px;
+  width:calc((100% - 6px) / var(--count) - 2px); height:32px;
+  background:var(--fill); border-radius:7px;
+  transform:translateX(calc(var(--index) * (100% + 2px)));
+  transition:transform .24s cubic-bezier(.2,.8,.2,1);
+}
+.tab-group .tab-btn { flex:1; min-width:0; display:grid; place-items:center; height:32px; padding:0; border-radius:7px }
+.tab-group .tab-btn:hover { background:var(--surface-pill); color:var(--accent-primary) }
+.tab-group .tab-btn.is-active { background:none; color:#26200c }
+.tab-btn.is-active:focus-visible,.btn-primary:focus-visible { outline-color:#26200c }
+.panel-menu {
+  color:var(--ink); background:var(--panel-solid); border:1px solid var(--border-subtle);
+  width:min(340px,92%); max-height:88dvh; padding:14px; border-radius:11px;
+}
+.panel-menu::backdrop { background:var(--overlay-scrim) }
+.panel-menu[open],.inline-fill { animation:panel-enter .18s ease-out }
+@keyframes panel-enter { from { opacity:0; transform:translateY(5px) } }
+.panel-option,.group-line { width:100%; display:flex; align-items:center; gap:8px; min-height:42px; padding:4px 7px }
+.panel-option[aria-pressed=true] { background:var(--soft); color:var(--accent-primary) }
+.panel-option kbd { margin-left:auto }
+.group-line { background:var(--paper-card); border-bottom:1px solid var(--border-subtle) }
+.group-line span { flex:1; overflow-wrap:anywhere }
+.panel-menu .field { margin-top:12px }
+.widget-footer { font-size:11px; min-height:30px; padding:5px 14px }
+.widget-footer span { min-width:0; overflow-wrap:anywhere }
+.widget-footer kbd { flex:none }
+.sticky-widget .btn-primary,.sticky-widget .secondary-btn { display:inline-flex; align-items:center; justify-content:center; gap:5px; border-radius:7px }
+.sticky-widget .btn-primary { background:var(--fill); color:#26200c }
+.sticky-widget .btn-primary:enabled:hover { background:#ffda51 }
+.sticky-widget .filter-pill { border-radius:7px; border:1px solid var(--border-subtle); background:var(--paper-card); color:var(--sub) }
+.sticky-widget .filter-pill.is-active,.sticky-widget .filter-pill:hover { color:var(--accent-primary); background:var(--soft); border-color:var(--accent-primary) }
+.choices { display:flex; gap:6px; flex-wrap:wrap }
+.choices .filter-pill { max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.drawer-header h2,.section-title,.category h2 { color:var(--accent-primary) }
+.drawer-header h2 { font-size:16px }
+.drawer-body small { color:var(--sub) }
+.sticky-widget .overlay:has(> .drawer) { align-items:center; justify-content:center }
+.sticky-widget .drawer { width:min(92%,360px); max-height:94%; border:1px solid var(--border-subtle); border-radius:11px; animation:panel-enter .18s ease-out }
+.drawer-actions { align-items:center }
+.sticky-widget :is(.field input,.field textarea,.tag-entry input,.inline-edit,.group-actions select,.symbol-form .input-box,.git > :is(.bar,.graph,.scroll) :is(select,input)) {
+  color:var(--ink); font-weight:400; min-height:38px; border:1px solid var(--field-line);
+  background:var(--field); border-radius:7px; caret-color:var(--accent-primary); padding:7px 9px;
+  &:hover { border-color:var(--sub) }
+  &:focus-within { outline:none; border-color:var(--accent-primary); box-shadow:inset 0 0 0 1px var(--accent-primary),0 0 0 2px var(--soft) }
+}
+.sticky-widget :is(.field,.tag-entry,.input-box) :is(input,textarea)::placeholder { color:var(--field-hint); opacity:1 }
+.drawer textarea { min-height:76px }
+.variable-entry { padding:2px }
+mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; padding:1px 4px }
+.form-error { color:#a23228 }
+[data-theme=dark] .form-error { color:#ffaba1 }
+
+/* 进度、端口、下一次提醒共用设置页的折纸背景。 */
+.paper {
+  position:relative; isolation:isolate; overflow:hidden; padding:13px 18px; flex:none;
+  color:#38260b; background:linear-gradient(115deg,#fff0ab,#ffca34); border-radius:11px;
+}
+.paper::before,.paper::after {
+  content:""; position:absolute; z-index:-1; width:145%; height:200%; top:54%; left:-60%;
+  border-radius:48%; transform:rotate(17deg); background:linear-gradient(#ffed98,#ca7f12 44%);
+  box-shadow:0 -6px 24px #8f580c30;
+}
+.paper::after { left:29%; top:43%; transform:rotate(-24deg); background:linear-gradient(#fff4af,#eda529 36%) }
+.paper b { font-size:13px }
+.paper strong { display:block; font:650 30px/1.25 "Segoe UI",sans-serif; font-variant-numeric:tabular-nums }
+.progress { display:flex; align-items:center; justify-content:space-between }
+@property --task-ratio { syntax:"<number>"; initial-value:0; inherits:false }
+.ring {
+  background:conic-gradient(#493512 calc(var(--task-ratio)*1turn),#ffffff70 0);
+  width:56px; height:56px; border-radius:50%; display:grid; place-items:center; transition:--task-ratio .32s ease;
+}
+.ring svg { background:#ffdc69; padding:10px; width:44px; height:44px; border-radius:50% }
+.section-title,.category h2 { font-size:13px; margin:0; font-weight:600 }
+.tasks .inline-popover { max-height:24dvh; overflow:auto }
+.tasks .widget-toolbar { max-height:55dvh; overflow:auto }
+.tasks .widget-toolbar > * { flex:none }
+.tasks .card-list,.launch-list,.alarm-list { gap:0; border-radius:10px; overflow:clip; background:var(--paper-card) }
+.tasks .todo-card,.launch-list .launch-card,.alarm-list .alarm-card {
+  border:none; box-shadow:none; border-radius:0; background:transparent;
+}
+.tasks .todo-card:hover,.launch-list .launch-card:hover,.alarm-list .alarm-card:hover { background:var(--surface-pill) }
+.tasks .todo-card+.todo-card,.launch-list .launch-item+.launch-item,.alarm-list .alarm-card+.alarm-card { border-top:1px solid var(--border-subtle) }
+.tasks .todo-card { gap:4px; padding:7px 9px 7px 12px; min-height:48px }
+.tasks .todo-main { align-items:center; gap:7px }
+.tasks .todo-content { flex-direction:row; flex-wrap:wrap; gap:4px; align-items:center }
+.tasks .todo-title { flex:1 1 100px; min-width:0; font-size:14px }
+.tasks .todo-meta { margin:0; overflow-wrap:anywhere; max-width:100% }
+.tasks .tag-chip,.tasks .tag-chip button { max-width:100%; overflow-wrap:anywhere }
+.tasks .todo-card.is-completed .todo-title { text-decoration:line-through; color:var(--sub) }
+.tasks .todo-pin[aria-pressed=true] { color:var(--accent-primary) }
+.tasks .todo-pin[aria-pressed=true] svg { fill:currentColor }
+.tasks .todo-hover-tools { width:0; overflow:hidden; gap:4px }
+.tasks .todo-card:is(:hover,:focus-within) .todo-hover-tools { width:78px; overflow:visible }
+.tasks .todo-tool-row { gap:3px }
+.tasks .todo-checkbox { margin:0; width:18px; height:18px; border-color:var(--sub) }
+.tasks .todo-checkbox:checked { background:var(--fill); border-color:var(--fill) }
+.tasks .task-move { transition:transform .22s ease-out }
+.tasks .completed-toggle { font-weight:600; color:var(--accent-primary) }
+.tasks .widget-body > .todo-card { background:var(--paper-card); border-radius:10px; min-height:46px }
+/* 分类与四类复制条目。 */
+.library .widget-toolbar { gap:5px; padding-bottom:2px }
+.library .filter-row { color:var(--sub); font-size:12px }
+.library .card-list { min-width:0; grid-template-columns:minmax(0,1fr) }
+.category h2,.category h2 button,.entry-head,.entry-head button,.commands button { display:flex; align-items:center; gap:6px }
+.category h2 { margin-bottom:6px }
+.category h2 button { min-height:30px; font:inherit; padding:0 6px }
+.category h2 button:first-child { flex:1; min-width:0; text-align:left; overflow-wrap:anywhere }
+.category h2 button svg { flex:none; transition:transform .16s }
+.category h2 button[aria-expanded=false] svg { transform:rotate(-90deg) }
+.library .copy-card { padding:6px 7px; gap:5px; flex-direction:column; box-shadow:none }
+.library .copy-card.is-copied { background:var(--paper-card); border-color:var(--accent-primary) }
+.library .copied-badge { align-self:flex-start; color:var(--accent-primary); background:var(--soft) }
+.entry-head { gap:2px; color:var(--sub); font-size:13px }
+.entry-head .drag-handle { display:grid; place-items:center; cursor:grab }
+.library .entry-head .copy-card-main { padding:3px 5px; text-align:left; min-height:33px; color:var(--ink) }
+.entry-name { font-size:14px; font-weight:600; min-width:0; overflow-wrap:anywhere }
+.entry-name small { display:block; color:var(--sub); font-weight:400; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:3px }
+.entry-name .local-path { direction:rtl; text-align:left; font-family:var(--font-mono) }
+.entry-head .icon-btn { width:26px; padding:0; flex:none }
+.entry-head .entry-copy,.entry-head .fill-btn { min-height:28px; padding:0 5px; gap:3px; font-size:12px; white-space:nowrap }
+.library .entry-head .fill-btn { background:var(--well) }
+.entry-head button:hover,.category h2 button:hover,.commands button:enabled:hover,.library .snippet-body:hover { background:var(--surface-pill); color:var(--accent-primary) }
+.library .snippet-body { font:13px/1.7 "Segoe UI","Microsoft YaHei UI",sans-serif; text-align:left; color:var(--sub); overflow-wrap:anywhere; white-space:pre-wrap; padding:0 6px 5px }
+.library .usage { padding-inline:6px }
+.bookmark-note { padding:0 6px 4px; color:var(--sub); overflow-wrap:anywhere; white-space:pre-wrap }
+.inline-fill { display:grid; gap:10px; padding:10px 5px 5px; border-top:1px solid var(--border-subtle) }
+.inline-fill label { grid-template-columns:21% minmax(0,1fr); align-items:center; gap:10px; overflow-wrap:anywhere }
+.commands { background:var(--well); border-radius:7px; overflow:hidden; margin:0 3px 4px }
+.commands button { text-align:left; width:100%; border-radius:0; padding:8px; font:13px/1.5 Consolas,monospace; gap:10px }
+.commands button+button { border-top:1px solid var(--border-subtle) }
+.commands b { color:var(--accent-primary) }
+.commands span { white-space:pre-wrap; flex:1; min-width:0; overflow-wrap:anywhere }
+.commands svg { color:var(--sub) }
+
+/* 提醒、项目和版本记录。 */
+.next-reminder b,.next-reminder div,.ports div { display:flex; align-items:center; gap:8px }
+.next-reminder span { font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.alarm-list .alarm-main { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr); gap:3px 10px; text-align:left }
+.alarm-list .alarm-time { font-size:18px; font-weight:650; grid-row:span 2 }
+.alarm-list .alarm-label { margin:0; font-size:14px; color:var(--ink) }
+.alarm-list .alarm-meta { margin:0 }
+.alarm-list .alarm-card::before { display:none }
+.alarm-list .alarm-card.nextup { background:var(--soft); box-shadow:inset 3px 0 var(--fill) }
+.alarm-list .alarm-card.is-off { opacity:.75 }
+.alarm-list .alarm-day,.alarm-list .alarm-date { display:none }
+.alarm-list .alarm-tag { padding:0; background:none; color:var(--sub); font-size:12px }
+.alarm-actions input:checked+.switch-track { background:var(--fill) }
+.alarm-actions input:checked~.switch-thumb { background:#332812 }
+.reminder-pane .month-end { grid-column:span 4; width:100% }
+.reminder-pane .month-picker { grid-template-columns:repeat(7,minmax(0,1fr)) }
+.reminder-pane .month-day,.reminder-pane .month-end { width:auto; height:34px }
+.reminder-pane .month-picker .is-on,.reminder-pane .day-picker .is-on { color:#26200c; background:var(--fill); border-color:var(--fill) }
+.preview-time { flex:1; font-size:12px; text-align:center; color:var(--accent-primary) }
+.ports div { flex-wrap:wrap; margin-top:9px }
+.ports span { flex:1; text-align:center; background:#fff7d6a1; border-radius:6px; font:600 14px/30px Consolas,monospace; overflow-wrap:anywhere }
+.ports .live { color:#ffe34f; background:#38260b }
+.launch-list .launch-item { gap:0 }
+.launch-list .launch-card { padding:12px }
+.launch-list .launch-status { padding:0 12px 10px }
+.full-window .git { padding:0 14px 12px; gap:9px }
+.git .summary,.git-history { background:var(--paper-card); border:1px solid var(--border-subtle); border-radius:10px }
+.git .summary { padding:5px }
+.git-history .row { border-radius:0 }
+.git-history .row+.row { box-shadow:inset 0 1px var(--border-subtle) }
+.git-history .badge.current { background:var(--soft); color:var(--accent-primary) }
+.git > .bar strong { color:var(--accent-primary) }
+@media (height<=600px) {
+  .paper { padding:8px 14px }
+  .paper strong { font-size:24px }
+  .ring { width:44px; height:44px }
+  .ring svg { width:34px; height:34px; padding:6px }
+  .tab-group { margin-bottom:9px }
+  .widget-header { padding-block:5px }
+  .alarm-list .alarm-card { padding:8px 10px }
+}
+@media (height<=480px) {
+  .full-window .paper { padding:5px 10px }
+  .paper strong { display:inline; font-size:18px; margin-left:8px }
+  .ring,.widget-footer:not(:has(.link-btn)) { display:none }
+  .tasks .widget-toolbar { gap:6px }
+}
