@@ -61,7 +61,16 @@ with sync_playwright() as api:
             expect(pane.locator(".recent button").first).to_have_text("【】")
             page.locator("aside").wait_for(state="hidden")
             pane.locator(".symbol-body").evaluate("e=>e.scrollTop=0")
-            assert page.locator("#nav-symbols svg").evaluate("e=>getComputedStyle(e).borderTopStyle==='solid'")
+            mark = page.locator("#nav-symbols .character-mark")
+            expect(mark.locator("path")).to_have_count(2)
+            expect(mark).to_have_css("width", "20px")
+            expect(page.locator(".title .character-mark")).to_have_css("width", "22px")
+            for mode in ("dark","light"):
+                page.mouse.move(0, 0)
+                page.screenshot(path=root / ("aa-"+mode+".png"),
+                    clip=dict(x=0,y=0,width=380,height=96), animations="disabled")
+                title("切换主题")
+            page.mouse.move(0, 0)
         if name == "path":
             for mode in ("dark","light"):
                 title("新建")

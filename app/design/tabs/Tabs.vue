@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, nextTick, onMounted, onUnmounted } from 'vue'
-import { ListChecks, TextQuote, Globe, Terminal, Omega, Rocket, Bell, GitBranch,
+import { ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch,
   Folder, Sun, Moon, ChevronDown, X } from 'lucide-vue-next'
 import { allPanels, type Panel } from '../../src/model'
+import CharacterMark from './CharacterMark.vue'
 import Characters from './Characters.vue'
 import Reminders from './Reminders.vue'
 import Tasks from './Tasks.vue'
@@ -12,7 +13,7 @@ import '../../src/desktop.css'
 import './tabs.css'
 
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
-  symbols:Omega, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder }
+  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder }
 const libraries=['prompt','bookmark','command','path'] as const
 const active = ref<Panel>('todo')
 const dark = ref(true)
