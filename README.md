@@ -5,6 +5,7 @@
 - [前端界面与交互设计指引](前端界面与交互设计指引.md) · 正式版截图、样式参数、组件复用与验收清单
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
+- [Codex 与 Antigravity 用量及费用估算提案](开发方案文档-会话用量与费用估算.md) · [模拟数据预览](demo/usage-preview.html)
 - [早期界面原型](demo/preview.html)
 
 在 Windows 上准备 Node.js、Rust x64 MSVC 工具链和 Visual Studio C++ 构建工具后，在仓库根目录运行以下命令可构建 NSIS 安装包。

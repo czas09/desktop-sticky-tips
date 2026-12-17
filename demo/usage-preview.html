@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>桌面小贴士 · 用量页签预览</title>
+<link rel="stylesheet" href="../styles/theme-tokens.css">
+<link rel="stylesheet" href="../styles/components.css">
+<link rel="stylesheet" href="../app/src/desktop.css">
+<style>
+  body {
+    display: grid; place-items: center; min-height: 100%; height: auto; overflow: auto;
+    background: radial-gradient(ellipse at 50% 12%, #39434b, #191e24 78%);
+    --cx: #f6d459; --ag: #89ccbf; --ink: #f6f4ef; --quiet: #b1b2b9;
+  }
+  [data-theme=light] body {
+    background: radial-gradient(ellipse at 50% 12%, #f8f9fc, #ccd7de 78%);
+    --cx: #996715; --ag: #22736d; --ink: #382b10; --quiet: #675837;
+  }
+  #frame { width: min(380px, 100vw); }
+  #frame.narrow { width: min(360px, 100vw); }
+  .sticky-widget { height: min(570px, max(380px, 100dvh - 52px)); font-variant-numeric: tabular-nums; }
+  button { color: inherit; border: 0; background: transparent; padding: 0; cursor: pointer; }
+  .tools { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--ink); padding: 12px 5px; }
+  .tools strong { margin-right: auto; }
+  .tools button { border-bottom: 1px dotted; }
+  .tabs { display: flex; padding: 12px 10px 8px; }
+  .tabs .tab-group { width: 100%; min-width: 0; overflow-x: auto; }
+  .tabs .tab-btn { flex: 1 0 auto; padding: 5px 3px; text-align: center; cursor: default; }
+  .ranges { display: flex; gap: 5px; align-items: center; padding: 0 13px 9px; }
+  .ranges button, .reset { font-size: 12px; padding: 4px 8px; border-radius: 7px; color: var(--quiet); }
+  .ranges button:hover, .reset:hover { background: var(--surface-pill-hover); color: var(--ink); }
+  .ranges button[aria-pressed=true] { background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
+  .ranges .info { margin-left: auto; display: flex; gap: 4px; align-items: center; padding-right: 2px; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 13px 14px; scrollbar-width: thin; }
+  .summary, details, dialog {
+    background: var(--surface-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); color: var(--ink); box-shadow: var(--shadow-card);
+  }
+  .summary { padding: 13px 14px 8px; }
+  .numbers { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; }
+  .numbers small { font-size: 12px; color: var(--quiet); }
+  .numbers b { display: block; font-size: 30px; letter-spacing: -.8px; line-height: 1.24; font-weight: 600; }
+  #amount { color: var(--text-primary); }
+  .numbers div:last-child { text-align: right; }
+  .numbers div:last-child b { font-size: 22px; line-height: 1.55; }
+  #coverage { font-size: 12px; color: var(--quiet); margin: 6px 0 11px; }
+  #coverage.partial { color: var(--text-primary); }
+  .caption { display: flex; justify-content: space-between; padding: 9px 0 6px; border-top: 1px solid var(--border-subtle); font-size: 11px; color: var(--quiet); }
+  #bar { display: flex; gap: 2px; height: 6px; border-radius: 5px; overflow: hidden; margin: 0 0 6px; }
+  .codex { --agent: var(--cx); }
+  .antigravity { --agent: var(--ag); }
+  #bar span, .dot { background: var(--agent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .source {
+    display: grid; grid-template-columns: auto 1fr 62px 68px; align-items: center;
+    width: 100%; text-align: left; gap: 8px; padding: 7px 5px; border-radius: 6px;
+  }
+  .source:hover, .source[aria-pressed=true] { background: var(--surface-pill-hover); }
+  .source[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--agent); }
+  .source span:last-child, .source span:nth-child(3) { text-align: right; }
+  .source span:nth-child(3) { color: var(--quiet); font-size: 12px; }
+  h2 { margin: 12px 1px 7px; color: var(--ink); font-size: 13px; display: flex; align-items: center; min-height: 25px; }
+  #sessionCount { font-weight: 400; color: var(--quiet); margin-left: 7px; }
+  .reset { margin-left: auto; color: var(--text-secondary); font-weight: normal; }
+  details { margin-bottom: 7px; }
+  summary { padding: 10px 11px; cursor: pointer; list-style: none; border-radius: inherit; }
+  summary:hover { background: var(--surface-card-hover); }
+  .line { display: flex; align-items: center; gap: 7px; }
+  .line b { margin-left: auto; font-weight: 600; }
+  .line::after { content: ''; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; width: 5px; height: 5px; transform: rotate(45deg); margin: -3px 3px 0; }
+  details[open] .line::after { transform: rotate(225deg); margin-top: 3px; }
+  .meta { font-size: 12px; margin: 5px 0 0 15px; color: var(--quiet); }
+  .breakdown { border-top: 1px solid var(--border-subtle); font-size: 12px; padding: 9px 11px; }
+  .breakdown header { display: flex; justify-content: space-between; color: var(--text-secondary); gap: 4px; overflow-wrap: anywhere; }
+  .breakdown p { margin: 4px 0 0; color: var(--quiet); }
+  footer { border-top: 1px solid var(--border-subtle); padding: 8px 14px; font-size: 11px; color: var(--quiet); display: flex; justify-content: space-between; }
+  dialog { color: var(--ink); background: var(--panel-top); width: min(335px, 92vw); padding: 18px; font-size: 13px; line-height: 1.7; }
+  dialog::backdrop { background: #0007; }
+  dialog strong { font-size: 15px; }
+  dialog button { display: block; padding: 5px 16px; margin-left: auto; color: var(--text-primary); background: var(--accent-soft); border-radius: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div class="tools">
+    <strong>桌面小贴士 · 模拟数据</strong>
+    <button id="width">切至 360 px</button>
+    <button id="theme">浅色</button>
+  </div>
+  <main class="sticky-widget" aria-label="用量页签设计预览">
+    <div class="tabs" aria-label="页签位置示意">
+      <div class="tab-group">
+        <span class="tab-btn">待办</span><span class="tab-btn">提示词</span><span class="tab-btn">网址</span>
+        <span class="tab-btn">常用指令</span><span class="tab-btn">字符</span><span class="tab-btn">启动</span>
+        <span class="tab-btn">提醒</span><span class="tab-btn">Git</span><span class="tab-btn is-active" aria-current="page" title="Alt+9">用量</span>
+      </div>
+    </div>
+    <div class="ranges" role="group" aria-label="统计时段">
+      <button data-days="1">今天</button><button data-days="7">近 7 天</button>
+      <button data-days="30">近 30 天</button><button data-days="0">全部</button>
+      <button class="info" id="info" aria-haspopup="dialog">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.6"/><path d="M8 7v4.5M8 4.3v1.3"/>
+        </svg>计价说明
+      </button>
+    </div>
+    <div class="scroll">
+      <section class="summary" aria-label="估算汇总">
+        <div class="numbers">
+          <div><small id="label"></small><b id="amount"></b></div>
+          <div><small>总 Token</small><b id="tokens"></b></div>
+        </div>
+        <p id="coverage" role="status"></p>
+        <div class="caption"><span>全部来源的 Token 占比</span><span id="hint"></span></div>
+        <div id="bar" aria-hidden="true"></div>
+        <div id="sources" role="group" aria-label="按来源筛选会话"></div>
+      </section>
+      <h2>最近会话 <span id="sessionCount"></span><button id="reset" class="reset" hidden>显示全部来源</button></h2>
+      <div id="sessions"></div>
+    </div>
+    <footer><span>仅本机 · API 等价估算</span><span>示例价表 2026-12-17</span></footer>
+  </main>
+</div>
+<dialog aria-labelledby="explain">
+  <strong id="explain">如何估算费用</strong>
+  <p>将每次调用的普通输入、缓存读写和输出分别乘以对应单价，再汇总为美元。推理已包含在输出中。</p>
+  <p>本例中，GPT-6.3 Astra 的单次输入含缓存超过 272,000 Token 时，整次调用按长上下文费率计算。展开会话可核对每档用量。</p>
+  <p>缺少价格的调用只统计 Token。估算结果仅供参考，订阅实际扣费与余量请查看服务商账单。</p>
+  <form method="dialog"><button>知道了</button></form>
+</dialog>
+<script>
+  // 只演示文档中的合成调用。单价依次为普通输入、缓存读、缓存写、输出。
+  const astra = 'gpt-6.3-astra'
+  const neon = 'gemini-4-neon'
+  const hydrogen = 'gemini-4-hydrogen'
+  const rates = {
+    [astra]: [8, 0.4, 10, 40],
+    [neon]: [3, 0.15, null, 15],
+    [hydrogen]: [1.5, 0.075, null, 7.5]
+  }
+  const examples = [
+    { agent: 'Codex', id: 'A01', ago: 0, when: '15:26', calls: [[astra, 20000, 80000, 0, 5000], [astra, 50000, 250000, 0, 2000]] },
+    { agent: 'Antigravity', id: 'B01', ago: 0, when: '10:08', calls: [[neon, 20000, 80000, 0, 5000], [hydrogen, 30000, 40000, 0, 2000]] },
+    { agent: 'Codex', id: 'A02', ago: 2, when: '2 天前', calls: [['示例模型（缺价）', 20000, 50000, 0, 3000]] },
+    { agent: 'Antigravity', id: 'B02', ago: 5, when: '5 天前', calls: [[neon, 40000, 120000, 0, 8000]] },
+    { agent: 'Antigravity', id: 'CLI 01', ago: 12, when: '12 天前', calls: [[hydrogen, 30000, 60000, 0, 12000]] },
+    { agent: 'Codex', id: 'A03', ago: 40, when: '40 天前', calls: [[astra, 35000, 150000, 10000, 5000]] }
+  ]
+  const $ = selector => document.querySelector(selector)
+  const fmt = n => n.toLocaleString('en-US')
+  const money = n => '$' + n.toFixed(3)
+  const short = n => fmt(n / 1000) + 'k'
+  let days = 1
+  let source = ''
+
+  function quote([model, input, read, write, output]) {
+    const long = model === astra && input + read + write > 272000
+    const prices = long ? [16, 0.8, 20, 60] : rates[model]
+    const cost = !prices || (write && prices[2] == null) ? null :
+      (input * prices[0] + read * prices[1] + write * (prices[2] ?? 0) + output * prices[3]) / 1e6
+    return { model, input, read, write, output, long, prices, cost }
+  }
+  function total(rows) {
+    const calls = rows.flatMap(s => s.calls.map(quote))
+    const prompt = calls.reduce((n, c) => n + c.input + c.read + c.write, 0)
+    const tokens = prompt + calls.reduce((n, c) => n + c.output, 0)
+    const hit = prompt ? (100 * calls.reduce((n, c) => n + c.read, 0) / prompt).toFixed(1) + '%' : '—'
+    const unknown = calls.filter(c => c.cost === null).length
+    const amount = unknown === calls.length ? '—' : money(calls.reduce((n, c) => n + (c.cost ?? 0), 0))
+    return { calls, tokens, hit, unknown, amount }
+  }
+  function detail(c) {
+    const price = c.cost === null ? '未定价' : money(c.cost)
+    const rateText = c.prices ? `<p>美元 / 百万 Token · ${c.prices.map(p => p ?? '—').join(' / ')}</p>` : ''
+    return `<div class="breakdown">
+      <header><span>${c.model} ${c.long ? '· 长上下文' : ''}</span><b>${price}</b></header>
+      <p>输入 ${fmt(c.input)} · 读 ${fmt(c.read)} · 写 ${fmt(c.write)} · 输出 ${fmt(c.output)}</p>
+      ${rateText}</div>`
+  }
+  function render() {
+    const rows = examples.filter(s => !days || s.ago < days)
+    const selected = rows.filter(s => !source || s.agent === source)
+    const sum = total(selected)
+    document.querySelectorAll('[data-days]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === days))
+    $('#label').textContent = sum.unknown ? '已估算部分 · USD' : '预估费用 · USD'
+    $('#amount').textContent = sum.amount
+    $('#tokens').textContent = fmt(sum.tokens)
+    $('#coverage').classList.toggle('partial', sum.unknown > 0)
+    $('#coverage').textContent = [source || '全部来源', sum.calls.length + ' 次调用',
+      sum.unknown ? sum.unknown + ' 次未定价' : '缓存命中 ' + sum.hit].join(' · ')
+    $('#hint').textContent = total(rows).unknown ? '* 部分未定价' : '点击来源筛选'
+    $('#bar').replaceChildren()
+    $('#sources').replaceChildren()
+    for (const name of ['Codex', 'Antigravity']) {
+      const data = total(rows.filter(s => s.agent === name))
+      const key = name.toLowerCase()
+      const segment = document.createElement('span')
+      segment.className = key
+      segment.style.flex = data.tokens
+      $('#bar').append(segment)
+      const button = document.createElement('button')
+      button.className = 'source ' + key
+      button.title = '点击筛选 ' + name + '，再次点击取消'
+      button.setAttribute('aria-pressed', source === name)
+      button.innerHTML = `<span class="dot"></span><span>${name}</span><span>${short(data.tokens)}</span><span>${data.amount}${data.unknown ? '*' : ''}</span>`
+      button.onclick = () => {
+        source = source === name ? '' : name
+        render()
+        $('.source.' + key).focus({ preventScroll: true })
+      }
+      $('#sources').append(button)
+    }
+    $('#sessionCount').textContent = selected.length
+    $('#reset').hidden = !source
+    $('#sessions').innerHTML = selected.map(s => {
+      const t = total([s])
+      return `<details class="${s.agent.toLowerCase()}">
+        <summary>
+          <div class="line"><span class="dot"></span>${s.agent} · ${s.id}<b>${t.unknown ? '未定价' : t.amount}</b></div>
+          <div class="meta">${s.when} · ${t.calls.length} 次调用 · ${short(t.tokens)} Token</div>
+        </summary>${t.calls.map(detail).join('')}</details>`
+    }).join('')
+    $('.scroll').scrollTop = 0
+  }
+  $('#sessions').addEventListener('toggle', event => {
+    if (event.target.open) event.target.scrollIntoView({ block: 'nearest' })
+  }, true)
+  document.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { days = +b.dataset.days; render() })
+  $('#reset').onclick = () => { source = ''; render(); $('.source').focus() }
+  $('#width').onclick = () => {
+    const narrow = $('#frame').classList.toggle('narrow')
+    $('#width').textContent = narrow ? '切至 380 px' : '切至 360 px'
+  }
+  $('#theme').onclick = () => {
+    const light = document.documentElement.dataset.theme !== 'light'
+    document.documentElement.dataset.theme = light ? 'light' : 'dark'
+    $('#theme').textContent = light ? '深色' : '浅色'
+  }
+  $('#info').onclick = () => $('dialog').showModal()
+  render()
+</script>
+</body>
+</html>
