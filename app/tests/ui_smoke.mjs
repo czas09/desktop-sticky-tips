@@ -1,12 +1,14 @@
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 async function main() {
   const browser = await chromium.launch({ channel: process.env.STICKY_TIPS_TEST_BROWSER || 'msedge' })
   const context = await browser.newContext({
     viewport: { width: 380, height: 570 },
-    permissions: ['clipboard-read', 'clipboard-write'],
   })
+  await context.addInitScript({ path: fileURLToPath(new URL('./clipboard.js', import.meta.url)) })
   const page = await context.newPage()
+  page.setDefaultTimeout(6000)
   const errors = []
   page.on('pageerror', e => errors.push(String(e)))
   // favicon.ico 缺失与功能无关，项目本身未提供该资源
@@ -26,25 +28,28 @@ async function main() {
     if (c !== n) throw new Error(label + ': expected ' + n + ' got ' + c)
   }
 
-  const selectedTab = page.getByRole('tab', { selected: true })
+  const selectedTitle = async () => {
+    const tab = page.getByRole('tab', { selected: true })
+    return await tab.getAttribute('aria-label') || await tab.innerText()
+  }
   await page.keyboard.press('ArrowLeft')
-  if (await selectedTab.innerText() !== '路径') throw new Error('未聚焦页签时左键未循环')
+  if (await selectedTitle() !== '路径') throw new Error('未聚焦页签时左键未循环')
   await page.locator('.widget-footer').click()
   await page.keyboard.press('ArrowRight')
-  if (await selectedTab.innerText() !== '待办') throw new Error('未聚焦页签时右键未循环')
+  if (await selectedTitle() !== '待办') throw new Error('未聚焦页签时右键未循环')
   const todoInput = page.getByLabel('添加待办', { exact: true })
   await todoInput.fill('abc')
   await todoInput.press('ArrowLeft')
-  if (await selectedTab.innerText() !== '待办' || await todoInput.evaluate(el => el.selectionStart) !== 2) throw new Error('方向键干扰输入')
+  if (await selectedTitle() !== '待办' || await todoInput.evaluate(el => el.selectionStart) !== 2) throw new Error('方向键干扰输入')
   await todoInput.fill('')
   await page.keyboard.down('Alt')
   for (const [index, title] of ['待办', '提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git', '路径'].entries()) {
     await page.keyboard.press(`Digit${index + 1}`)
-    if (await selectedTab.innerText() !== title) throw new Error('快捷键未切换到' + title)
+    if (await selectedTitle() !== title) throw new Error('快捷键未切换到' + title)
   }
   await page.keyboard.up('Alt')
   await page.keyboard.press('ArrowRight')
-  if (await selectedTab.innerText() !== '待办') throw new Error('快捷键切换后方向键未循环')
+  if (await selectedTitle() !== '待办') throw new Error('快捷键切换后方向键未循环')
 
   const settings = page.getByRole('dialog', { name: '窗口设置' })
   async function editTabs() {
@@ -56,12 +61,12 @@ async function main() {
   await settings.getByLabel('显示待办', { exact: true }).click()
   await settings.getByLabel('上移网址').click()
   await saveTabs()
-  if (await selectedTab.innerText() !== '网址') throw new Error('隐藏当前页后未切换到首项')
+  if (await selectedTitle() !== '网址') throw new Error('隐藏当前页后未切换到首项')
   await page.reload()
   await page.getByRole('button', { name: '新建', exact: true }).waitFor()
-  if (await selectedTab.innerText() !== '网址') throw new Error('未保存页签顺序')
+  if (await selectedTitle() !== '网址') throw new Error('未保存页签顺序')
   await page.keyboard.press('Alt+Digit2')
-  if (await selectedTab.innerText() !== '提示词') throw new Error('快捷键未跟随排序')
+  if (await selectedTitle() !== '提示词') throw new Error('快捷键未跟随排序')
   await page.setViewportSize({ width: 720, height: 570 })
   await page.locator('.workspace:not(.split)').waitFor()
   if (await todoInput.isVisible()) throw new Error('隐藏待办后仍显示双栏')
@@ -73,7 +78,8 @@ async function main() {
   await editTabs()
   await settings.getByText('恢复默认').click()
   await saveTabs()
-  await page.locator('.workspace.split').waitFor()
+  await page.locator('.workspace:not(.split)').waitFor()
+  if (await todoInput.isVisible()) throw new Error('恢复默认顺序意外展开待办')
   await page.setViewportSize({ width: 380, height: 570 })
 
   // ===== 提醒页签 =====
@@ -95,7 +101,7 @@ async function main() {
   await dialog.waitFor({ state: 'visible' })
   await page.getByLabel('提醒名称').fill('验收提醒')
   await page.keyboard.press('Alt+Digit1')
-  if (await selectedTab.innerText() !== '提醒') throw new Error('弹窗内误切换页签')
+  if (await selectedTitle() !== '提醒') throw new Error('弹窗内误切换页签')
   await page.getByLabel('触发时间').fill('08:15')
   await page.getByRole('button', { name: '周六' }).click()
   await page.getByRole('button', { name: '周日' }).click()
@@ -140,11 +146,9 @@ async function main() {
   if ((await monthlyDialog.locator('.month-picker').count()) !== 1) throw new Error('未显示月度日期选择器')
   await expectCount('.month-picker .month-day', 31, '月度日期格数量')
 
-  // 一个日期都不选时保存应报错
-  await monthlyDialog.getByRole('button', { name: '保存', exact: true }).click()
-  await page.waitForTimeout(150)
-  if (!(await monthlyDialog.getByText('请至少选择一个日期').isVisible())) throw new Error('月度未选日期时未校验')
-  if (!(await monthlyDialog.isVisible())) throw new Error('校验失败时抽屉不应关闭')
+  // 未选择日期时禁用保存并提示原因
+  if (!await monthlyDialog.getByRole('button', { name: '保存', exact: true }).isDisabled()) throw new Error('月度空日期可保存')
+  if (!await monthlyDialog.getByText('尚未选择任何日期').isVisible()) throw new Error('缺少空日期提示')
 
   // 选 1 号与 15 号
   await monthlyDialog.getByRole('button', { name: '1 号', exact: true }).click()
@@ -225,7 +229,7 @@ async function main() {
 
   await page.getByRole('tab', { name: '路径' }).click()
   const paths = page.getByRole('region', { name: '本地路径' })
-  await paths.getByRole('button', { name: '新建' }).click()
+  await paths.getByRole('button', { name: '新建', exact:true }).click()
   const editor = page.getByRole('dialog', { name: '路径编辑' })
   const pathInput = editor.getByLabel('本地路径')
   await pathInput.fill('https://example.org')
@@ -247,10 +251,10 @@ async function main() {
   await paths.getByLabel('删除 AGENTS.md').click()
   await paths.getByText(/暂无路径/).waitFor()
 
-  // 双栏
+  // 宽窗口仍然只显示当前页
   await page.setViewportSize({ width: 720, height: 570 })
   await page.waitForTimeout(200)
-  if ((await page.locator('.workspace').getAttribute('class')) !== 'workspace split') throw new Error('双栏阈值回归失败')
+  if (await todoInput.isVisible() || !await paths.isVisible()) throw new Error('宽窗口未保持单栏')
   await page.setViewportSize({ width: 380, height: 570 })
 
   if (errors.length) throw new Error('页面报错: ' + errors.join(' | '))

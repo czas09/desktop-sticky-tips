@@ -1,0 +1,244 @@
+"""正式入口的页签验收。仅使用隔离的页面、剪贴板和模拟原生命令。"""
+import os
+import re
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+
+URL = os.environ.get('STICKY_TIPS_TEST_URL', 'http://127.0.0.1:1420/')
+TABS = '待办 提示词 网址 常用指令 字符 启动 提醒 Git 路径'.split()
+NATIVE = r"""
+window.isTauri = true
+const root = 'D:/demo'
+const hash = 'a'.repeat(40)
+const settings = {globalHotkey:'Alt+Space',opacity:1,theme:'dark',alwaysOnTop:false,
+                  autoHideAfterCopy:false,dockEdgeHide:false}
+const data = {version:1, settings, prompts:[], bookmarks:[], todos:[],
+  git:{current:root, paths:[root], syncMinutes:0},
+  symbolGroups:[{id:'custom',title:'标点',entries:[{value:'※',label:'已有内容'}]}]}
+window.requests = []
+window.__TAURI_INTERNALS__ = {
+  transformCallback: () => 1,
+  invoke: async (cmd, args) => {
+    requests.push(cmd)
+    switch(cmd) {
+      case 'load_data': return {data:structuredClone(data),dataDir:root,uid:'test',seq:0,versions:{}}
+      case 'configure_window': return settings.globalHotkey
+      case 'apply_changes': return 1
+      case 'data_sequence': return 1
+      case 'list_projects': return [{name:'项目甲',id:'alpha',directory:root,command:'demo',
+        url:'http://localhost:1234',icon:'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='}]
+      case 'launch_project':
+        if(requests.filter(v=>v===cmd).length===1) throw '端口占用'
+        return {started:true,url:'http://localhost:1234'}
+      case 'git_read':
+        if(args.file) return '@@ -1 +1 @@\n-旧内容\n+新内容'
+        if(args.revision) return {commit:['验收提交',':100644 100644 abc def M','页面.vue','1\t1\t页面.vue'].join('\0')}
+        return {root,head:hash,trees:'',branch:'dev',main:null,changes:[],tracking:'+1 -0',more:false,
+          commits:[{id:hash,title:'验收提交',parents:[],refs:'HEAD -> refs/heads/dev',author:'测试',date:'12-17'}]}
+    }
+  }
+}
+"""
+
+
+def tab(page, title):
+    page.get_by_role('tab', name=title, exact=True).click()
+
+
+def button(scope, title):
+    return scope.get_by_role('button', name=title, exact=True)
+
+
+def clipboard(page):
+    return page.evaluate('navigator.clipboard.readText()')
+
+
+def desktop(page):
+    page.add_init_script(NATIVE)
+    page.goto(URL)
+    tab(page, '字符')
+    expect(page.get_by_role('heading', name='标点', exact=True)).to_have_count(1)
+    expect(button(page, '复制 已有内容')).to_be_visible()
+    tab(page, '启动')
+    project = page.get_by_role('button', name=re.compile('项目甲'))
+    project.click()
+    expect(page.get_by_text('端口占用', exact=False).first).to_be_visible()
+    project.click()
+    page.wait_for_function("requests.filter(v=>v==='launch_project').length===2")
+    tab(page, 'Git')
+    page.get_by_text('验收提交', exact=True).first.click()
+    expect(page.get_by_role('dialog')).to_have_count(0)
+    page.locator('.detail .file').click()
+    expect(page.locator('.detail .diff')).to_contain_text('新内容')
+    button(page, '返回泳道图').click()
+    expect(page.get_by_text('验收提交', exact=True).first).to_be_visible()
+    expect(page.locator('.git-history button.row').first).to_be_focused()
+    assert not page.evaluate("requests.includes('git_sync_main')")
+
+
+def layout(page):
+    button(page, '全部页签').click()
+    menu = page.get_by_role('dialog', name='全部页签')
+    expect(menu.locator('.panel-option')).to_have_count(9)
+    menu.get_by_role('button', name=re.compile('^字符')).click()
+    expect(menu).to_be_hidden()
+    expect(page.locator('#tab-symbols')).to_be_focused()
+    for theme in ['dark', 'light']:
+        if theme == 'light':
+            button(page, '设置').click()
+            button(page, '浅色').click()
+            button(page, '保存设置').click()
+        expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        for width, height in [(360, 380), (380, 800), (950, 720)]:
+            page.set_viewport_size(dict(width=width, height=height))
+            for i, name in enumerate(TABS, 1):
+                page.keyboard.press(f'Alt+Digit{i}')
+                expect(page.get_by_role('tab', name=name, exact=True)).to_have_attribute('aria-selected', 'true')
+                expect(page.locator('.workspace > .pane:visible')).to_have_count(1)
+                if name == '字符':
+                    expect(page.locator('#tab-symbols .character-mark')).to_have_css('width', '20px')
+                    assert page.locator('.punctuation button span').evaluate_all(
+                        'els=>els.length>0 && els.every(e=>e.scrollWidth<=e.clientWidth+1)')
+                assert page.locator('.workspace > .pane:visible').evaluate(
+                    'e=>e.scrollWidth<=e.clientWidth+1'), (theme, width, name)
+                assert page.get_by_role('tablist').evaluate(
+                    'e=>e.scrollWidth<=e.clientWidth+1'), (theme, width, name)
+                if width == 360 and name in ['网址', '路径', '常用指令', '提示词']:
+                    button(page, '新建').click()
+                    editor = page.get_by_role('dialog')
+                    expect(editor).to_be_visible()
+                    assert editor.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), name
+                    fields = editor.locator('.field input:not([type=checkbox]), .field textarea')
+                    assert fields.count() >= 3
+                    assert fields.evaluate_all('''els=>els.every(el=>{
+                        const s=getComputedStyle(el)
+                        return s.borderStyle==='solid' && parseFloat(s.borderWidth)>=1 &&
+                               s.backgroundColor!==getComputedStyle(el.closest('.drawer')).backgroundColor
+                    })'''), (theme, name)
+                    fields.first.focus()
+                    assert fields.first.evaluate("e=>getComputedStyle(e).boxShadow!=='none'")
+                    page.keyboard.press('Escape')
+                    expect(editor).to_be_hidden()
+    page.set_viewport_size(dict(width=380, height=760))
+
+
+def symbols(page):
+    tab(page, '字符')
+    for label, value in [('双引号','“”'), ('直角引号','「」'), ('方头括号','【】'),
+                         ('花括号','{}'), ('圆括号','（）'), ('书名号','《》'), ('方括号','[]')]:
+        button(page, '复制 '+label).click()
+        expect(button(page, '再次复制 '+label)).to_be_visible()
+        assert clipboard(page) == value
+    recent = page.get_by_role('button', name=re.compile('^再次复制 '))
+    expect(recent).to_have_count(6)
+    button(page, '再次复制 书名号').click()
+    expect(recent.first).to_have_text('《》')
+    expect(recent).to_have_count(6)
+    assert clipboard(page) == '《》'
+    page.evaluate("() => { navigator.clipboard.writeText=async()=>{throw new Error('模拟失败')} }")
+    button(page, '复制 双引号').click()
+    expect(page.get_by_text('剪贴板暂不可用', exact=False)).to_be_visible()
+    expect(recent.first).to_have_text('《》')
+
+
+def library(page):
+    editor = page.get_by_role('dialog')
+    tab(page, '提示词')
+    button(page, '新建').click()
+    editor.get_by_label('标题', exact=True).fill('验收模板')
+    body = editor.get_by_label('正文', exact=True)
+    body.fill('请翻译：。再次引用{{原文}}')
+    body.evaluate('e=>e.setSelectionRange(4,4)')
+    editor.get_by_label('变量名', exact=True).fill('原文')
+    button(editor, '插入变量').click()
+    expect(body).to_have_value('请翻译：{{原文}}。再次引用{{原文}}')
+    button(editor, '保存').click()
+    button(page, '复制 验收模板').click(modifiers=['Shift'])
+    field = page.get_by_label('原文', exact=True)
+    expect(field).to_have_count(1)
+    field.fill('一段\n两行')
+    field.evaluate('e=>e.setSelectionRange(1,3)')
+    other = page.context.new_page()
+    other.bring_to_front()
+    page.bring_to_front()
+    other.close()
+    expect(field).to_be_focused()
+    assert field.evaluate('e=>[e.selectionStart,e.selectionEnd]') == [1,3]
+    tab(page, '网址')
+    tab(page, '提示词')
+    expect(field).to_have_value('一段\n两行')
+    button(page, '复制填写结果').click()
+    assert clipboard(page) == '请翻译：一段\n两行。再次引用一段\n两行'
+    assert not page.evaluate("localStorage['sticky-tips-preview'].includes('一段')")
+    for title, label, value in [
+        ('常用指令', '指令内容', 'git status\n  git diff --stat\n\ngit log -1'),
+        ('路径', '本地路径', r'D:\验收\示例'),
+        ('网址', '网址', 'https://example.org/qa'),
+    ]:
+        tab(page, title)
+        button(page, '管理分类').click()
+        editor.get_by_label('分类名称', exact=True).fill('验收分类')
+        button(editor, '新建分类').click()
+        editor.get_by_label('分类名称', exact=True).fill('验收分类')
+        button(editor, '新建分类').click()
+        expect(editor.get_by_role('alert')).to_be_visible()
+        page.keyboard.press('Escape')
+        page.reload()
+        tab(page, title)
+        button(page, '在验收分类新建').click()
+        expect(editor.get_by_label('分类', exact=True)).to_have_value('验收分类')
+        editor.get_by_label('名称', exact=True).fill('验收条目')
+        editor.get_by_label(label, exact=True).fill(value)
+        button(editor, '保存').click()
+        entry = button(page, '复制 验收条目')
+        expect(entry).to_be_visible()
+        if title == '常用指令':
+            button(page, '复制第 2 行').click()
+            assert clipboard(page) == '  git diff --stat'
+            expect(button(page, '复制第 3 行')).to_be_disabled()
+            button(page, '全部').click()
+            assert clipboard(page) == value
+        entry.click()
+        assert clipboard(page) == value
+        header = page.get_by_role('button', name=re.compile('^验收分类.*1'))
+        header.click()
+        expect(entry).to_be_hidden()
+        page.reload()
+        tab(page, title)
+        expect(header).to_have_attribute('aria-expanded', 'false')
+        expect(entry).to_be_hidden()
+        search = page.get_by_placeholder(re.compile('搜索')).filter(visible=True)
+        search.fill('验收条目')
+        expect(entry).to_be_visible()
+        search.fill('')
+        expect(entry).to_be_hidden()
+        button(page, '管理分类').click()
+        expect(button(editor, '删除分类 验收分类')).to_be_disabled()
+        button(editor, '重命名验收分类').click()
+        editor.get_by_label('分类名称', exact=True).fill('新分类')
+        button(editor, '保存名称').click()
+        page.keyboard.press('Escape')
+        page.reload()
+        tab(page, title)
+        page.get_by_role('button', name=re.compile('^新分类.*1')).click()
+        expect(entry).to_be_visible()
+
+
+if __name__ == '__main__':
+    with sync_playwright() as api:
+        browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
+        print(browser.version)
+        for test in (desktop, layout, symbols, library):
+            ctx = browser.new_context(viewport={'width': 380, 'height': 740})
+            page = ctx.new_page()
+            page.set_default_timeout(4000)
+            page.add_init_script(path=Path(__file__).with_name('clipboard.js'))
+            errors = []
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            if test != desktop:
+                page.goto(URL)
+            test(page)
+            assert not errors, errors
+            print('PASS', test.__name__)
+            ctx.close()
+        browser.close()

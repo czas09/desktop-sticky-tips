@@ -5,6 +5,7 @@ from playwright.sync_api import expect, sync_playwright
 MOCK = r"""
 window.isTauri = true
 window.calls = []
+window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener: event => calls.push('unlisten:'+event)}
 window.answer = 'Ok'
 const info = {enabled:false, clients:{}, history:[], trash:[], exe:'demo.exe'}
 const snapshot = dataDir => ({dataDir, uid:dataDir, data:null, versions:{}, seq:0})
@@ -108,6 +109,7 @@ def smoke(page):
     click('保存设置')
     expect(dialog).to_be_hidden()
     assert page.evaluate("calls.includes('change_data_directory')")
+    page.wait_for_function("calls.includes('unlisten:reminder-fired')")
     assert not errors, errors
     print('PASS: MCP, hotkey rollback, backup and directory confirmation')
 
