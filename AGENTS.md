@@ -77,5 +77,9 @@ pwsh -NoProfile -File .\scripts\rebuild-and-restart.ps1
 
 ## 7. 开发分支与合并
 
-- 日常开发使用 `dev`。修改文件前先确认当前分支；如果位于 `main`，先切换到 `dev`。
+- **分支用途**：多台设备共用长期分支 `dev` 和 `main`。日常开发使用跟踪 `origin/dev` 的本地 `dev`。修改文件前先确认当前分支，位于 `main` 时先切换到 `dev`。普通串行任务无需另建分支。并行开发、存在冲突风险或需要隔离的复杂、实验性任务按第 6 节从 `dev` 创建临时分支和独立工作树，完成后合回 `dev`。
+- **跨设备同步**：开始开发前检查工作区并执行 `git fetch origin`。工作区干净且本地没有需要重放的合并提交时，在 `dev` 上执行 `git pull --rebase origin dev`。若本地已包含 `origin/dev`，可跳过此步。保留未提交的改动，遇到冲突时核对双方内容并在解决后复验。
+- **保护已共享的历史**：只变基尚未推送的本地提交。若同步会重写已推送的提交或丢失合并历史，先检查分叉点，优先快进或保留双方历史进行合并。不要用强推解决同步冲突。
+- **交接与合并**：开发完成后按第 2 节验证并提交。按第 4 节获得相应授权后，推送 `dev` 供其他设备同步，阶段性完成后从 `dev` 向 `main` 发起 PR。长期复用 `dev` 时优先选择 GitHub 的 Create a merge commit，保留原提交及分支关系。
+- **PR 合并后**：执行 `git fetch origin`，按下条规则同步本地 `main`。若 `dev` 是 `origin/main` 的祖先，在 `dev` 上执行 `git merge --ff-only origin/main`，获授权后再推送到 `origin/dev`。若已有新开发提交，保留这些提交，按上述历史保护规则同步。
 - 本地 `main` 只从 `origin/main` 快进同步。所有进入远端 `main` 的开发改动必须通过合并请求（GitHub Pull Request），禁止直接推送。
