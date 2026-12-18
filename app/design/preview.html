@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- 由 app/scripts/build-preview.mjs 生成。修改外框请编辑 app/design/preview.html。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌面小贴士 · 正式版界面预览</title>
+  <style>
+    body {
+      margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr;
+      color: #303437; background: #e9edee radial-gradient(#cdd3d6 .8px, transparent 1px) center / 18px 18px;
+      font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    header, label { display: flex; align-items: center; gap: 12px }
+    header { padding: 10px 3vw; background: #fff; border-bottom: 1px solid #d8dddf }
+    strong { display: flex; align-items: center; gap: 9px; font-size: 15px }
+    strong::before { content: ""; width: 20px; height: 20px; border-radius: 4px;
+      background: linear-gradient(135deg, #ffda62 68%, #cb8d14 69% 82%, transparent 83%) }
+    span { font-size: 13px; color: #586268 }
+    label { margin-left: auto; font-size: 13px; gap: 7px }
+    select { font: inherit; padding: 5px; border: 1px solid #bbc2c6; border-radius: 6px; background: white }
+    main { display: grid; place-items: center; padding: 16px 0 }
+    iframe { width: min(100vw, 380px); height: max(380px, 100dvh - 86px); border: 0;
+      border-radius: 8px; box-shadow: 0 12px 36px #22313c36, 0 0 0 1px #30343725 }
+    iframe.compact { width: 272px; height: 50px }
+    @media (max-width: 680px) { span { display: none } }
+    @media (max-width: 420px) { label { font-size: 0 } select { font-size: 13px } }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>桌面小贴士</strong>
+    <span>界面预览 · 示例数据仅保存在浏览器中</span>
+    <label>窗口尺寸
+      <select>
+        <option value="380">默认 · 380 宽</option>
+        <option value="360">最小 · 360 × 380</option>
+        <option value="950">宽屏 · 950 × 720</option>
+      </select>
+    </label>
+  </header>
+  <main><iframe title="桌面小贴士交互预览"></iframe></main>
+  <template><!-- app --></template>
+  <script>
+    const frame = document.querySelector('iframe')
+    const size = document.querySelector('select')
+    size.onchange = () => {
+      frame.classList.remove('compact')
+      frame.style.width = 'min(100vw, ' + size.value + 'px)'
+      frame.style.height = ({360: '380px', 950: '720px'})[size.value] || ''
+    }
+    frame.onload = () => {
+      // 浏览器没有原生窗口，由外框模拟收起与恢复。
+      frame.contentDocument.addEventListener('click', event => {
+        if (event.target.closest('[aria-label="最小化到桌面小窗"]')) {
+          frame.removeAttribute('style')
+          frame.classList.add('compact')
+        } else if (event.target.closest('.compact-restore')) {
+          size.onchange()
+        }
+      })
+    }
+    frame.srcdoc = '<!doctype html><html lang="zh-CN" data-theme="dark">' + document.querySelector('template').innerHTML + '</html>'
+  </script>
+</body>
+</html>

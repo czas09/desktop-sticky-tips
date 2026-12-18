@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc --noEmit && vite build",
+    "preview:offline": "node scripts/build-preview.mjs",
     "desktop": "tauri",
     "test:ui": "node tests/ui_smoke.mjs",
     "capture:reminder": "node tests/capture_reminder.mjs"

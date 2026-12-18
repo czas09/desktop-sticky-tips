@@ -6,7 +6,9 @@
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
 - [Codex 与 Antigravity 用量及费用估算提案](开发方案文档-会话用量与费用估算.md) · [模拟数据预览](demo/usage-preview.html)
-- [早期界面原型](demo/preview.html)
+- [正式版界面预览](demo/preview.html) · 下载后用 Edge 或 Chrome 双击打开，体验九个页签和设置抽屉
+
+预览使用正式前端和示例数据，修改只保存在当前浏览器中。可在「设置 → 常规」切换深浅主题。启动本机项目、读取 Git 仓库、系统通知和 MCP 授权等功能需使用桌面版。更新前端后，在 `app` 目录运行 `npm.cmd run preview:offline` 重新生成预览。
 
 在 Windows 上准备 Node.js、Rust x64 MSVC 工具链和 Visual Studio C++ 构建工具后，在仓库根目录运行以下命令可构建 NSIS 安装包。
 
