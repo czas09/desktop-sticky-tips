@@ -371,6 +371,7 @@ mod native {
             },
         },
     };
+    use windows_version::OsVersion;
 
     const TIMER_ID: usize = 0x5449_5053;
     const TIMER_MS: u32 = 60;
@@ -427,12 +428,40 @@ mod native {
         static FULL_SIZE: Cell<Option<LogicalSize<f64>>> = const { Cell::new(None) };
     }
 
+    fn needs_caption_fix(os: OsVersion, server: bool) -> bool {
+        // Windows 11 仍报告 10.0，从构建号 22000 起保留 Tao 原有窗口样式。
+        !server && os.major == 10 && os.minor == 0 && (10240..22000).contains(&os.build)
+    }
+
+    #[test]
+    fn caption_fix_only_on_windows_10() {
+        let client = |build| needs_caption_fix(OsVersion::new(10, 0, 0, build), false);
+        assert!(client(10240));
+        assert!(client(19045));
+        assert!(!client(22000));
+        assert!(!client(22631));
+        assert!(!client(26100));
+        assert!(!needs_caption_fix(OsVersion::new(10, 0, 0, 20348), true));
+        assert!(!needs_caption_fix(OsVersion::new(0, 0, 0, 0), false));
+    }
+
     pub(super) fn install(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
         let hwnd = window.hwnd()?.0;
-        // SAFETY: Tauri setup runs on the thread that owns this HWND. No ref-data is retained.
-        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, 0) } == 0 {
+        let fix_caption = needs_caption_fix(OsVersion::current(), windows_version::is_server());
+        // SAFETY: The owning thread passes a boolean by value for subsequent style changes.
+        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, fix_caption as usize) }
+            == 0
+        {
             return Err(io::Error::other("无法初始化小贴士贴边控制。").into());
         }
+        if fix_caption {
+            remove_caption(hwnd)?;
+        }
+        refresh_region(hwnd, false, None);
+        Ok(())
+    }
+
+    fn remove_caption(hwnd: HWND) -> io::Result<()> {
         // Tao 的无装饰顶层窗口仍带 WS_CAPTION，透明背景会透出系统标题栏。
         // 仅去掉标题栏，保留 WS_THICKFRAME 供边缘缩放。
         // SAFETY: This is the live main window on its owning thread.
@@ -454,7 +483,6 @@ mod native {
                 }
             }
         }
-        refresh_region(hwnd, false, None);
         Ok(())
     }
 
@@ -570,7 +598,7 @@ mod native {
         wparam: WPARAM,
         lparam: LPARAM,
         _subclass_id: usize,
-        _ref_data: usize,
+        fix_caption: usize,
     ) -> LRESULT {
         if msg == WM_NCDESTROY {
             stop_timer(hwnd);
@@ -580,7 +608,8 @@ mod native {
             unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID) };
         }
         // Tao 在显隐、切换置顶等操作时可能重新写入完整窗口样式。
-        if msg == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0 {
+        if fix_caption != 0 && msg == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0
+        {
             // SAFETY: WM_STYLECHANGING supplies a writable STYLESTRUCT for this call.
             unsafe { (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION };
         }
