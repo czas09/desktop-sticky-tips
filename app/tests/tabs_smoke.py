@@ -76,6 +76,38 @@ def desktop(page):
     assert not page.evaluate("requests.includes('git_sync_main')")
 
 
+def tab_highlight(page, theme):
+    # 鼠标停在滑块经过的页签上，键盘切换到另一端，覆盖两种可能遮挡黄底的状态。
+    bar = page.get_by_role('tablist')
+    page.keyboard.press('Alt+Digit1')
+    bar.get_by_role('tab', name='字符', exact=True).hover()
+    page.keyboard.press('End')
+    target = bar.get_by_role('tab', name='路径', exact=True)
+    expect(target).to_be_focused()
+    expect(target).to_have_attribute('aria-selected', 'true')
+    highlight = bar.locator('.tab-highlight')
+    expect(highlight).to_have_attribute('aria-hidden', 'true')
+    expect(highlight).to_have_css('pointer-events', 'none')
+    yellow = 'rgb(255, 227, 79)' if theme == 'dark' else 'rgb(247, 199, 69)'
+    expect(highlight).to_have_css('background-color', yellow)
+    expect(highlight).to_have_css('color', 'rgb(38, 32, 12)')
+    assert bar.evaluate("""bar => {
+        const focus = bar.querySelector(':focus-visible')
+        if (!focus || !bar.querySelector('.tab-btn:hover')) return false
+        const mark = getComputedStyle(focus, '::after')
+        const icons = bar.querySelectorAll('.tab-highlight svg')
+        return parseFloat(mark.height) > 0 && parseFloat(mark.bottom) + parseFloat(mark.height) <= 0
+            && [...bar.querySelectorAll('.tab-btn')].every((button, i) => {
+                const s = getComputedStyle(button)
+                const icon = button.querySelector('svg').getBoundingClientRect()
+                const ink = icons[i].getBoundingClientRect()
+                return icon.x === ink.x && icon.y === ink.y
+                    && s.backgroundColor === 'rgba(0, 0, 0, 0)' && s.backgroundImage === 'none'
+                    && s.outlineStyle === 'none' && s.borderWidth === '0px' && s.boxShadow === 'none'
+            })
+    }""")
+
+
 def layout(page):
     button(page, '全部页签').click()
     menu = page.get_by_role('dialog', name='全部页签')
@@ -89,6 +121,7 @@ def layout(page):
             button(page, '浅色').click()
             button(page, '保存设置').click()
         expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        tab_highlight(page, theme)
         for width, height in [(360, 380), (380, 800), (950, 720)]:
             page.set_viewport_size(dict(width=width, height=height))
             for i, name in enumerate(TABS, 1):

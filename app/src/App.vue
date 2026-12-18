@@ -504,6 +504,9 @@ async function toggleCompact() {
         <button v-for="(panel, index) in panels" :title="`${panel.title} (Alt+${index + 1})`" :aria-label="panel.title" :aria-keyshortcuts="`Alt+${index+1}`" :id="`tab-${panel.id}`"
           :key="panel.id" class="tab-btn" :class="{ 'is-active': active === panel.id }" role="tab" :aria-selected="active === panel.id"
           :tabindex="active === panel.id ? 0 : -1" @click="switchPanel(panel.id)"><component :is="icons[panel.id]" :size="17"/></button>
+        <div class="tab-highlight" aria-hidden="true">
+          <span v-for="panel in panels" :key="panel.id"><component :is="icons[panel.id]" :size="17"/></span>
+        </div>
       </nav>
       <dialog ref="tabMenu" class="panel-menu" aria-label="全部页签">
         <header class="drawer-header"><h2>全部页签</h2><button class="icon-btn" aria-label="关闭" @click="tabMenu?.close()"><X :size="16"/></button></header>
