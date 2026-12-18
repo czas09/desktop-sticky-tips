@@ -11,7 +11,7 @@ import { extendSymbols, defaultSymbolGroups, grayCircle, grayCircleFilter, withS
 const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
 export const desktopMode = desktop
-const previewKey = 'sticky-tips-preview'
+const previewKey = import.meta.env.MODE === 'usage-preview' ? 'sticky-tips-usage-preview' : 'sticky-tips-preview'
 export type Snapshot = { dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
 export type LaunchProject = { id: string, name: string, icon: string, directory: string, command: string, url: string }

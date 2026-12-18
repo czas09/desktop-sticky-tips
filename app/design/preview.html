@@ -18,21 +18,22 @@
       background: linear-gradient(135deg, #ffda62 68%, #cb8d14 69% 82%, transparent 83%) }
     span { font-size: 13px; color: #586268 }
     label { margin-left: auto; font-size: 13px; gap: 7px }
+    label + label { margin-left: 0 }
     select { font: inherit; padding: 5px; border: 1px solid #bbc2c6; border-radius: 6px; background: white }
     main { display: grid; place-items: center; padding: 16px 0 }
     iframe { width: min(100vw, 380px); height: max(380px, 100dvh - 86px); border: 0;
       border-radius: 8px; box-shadow: 0 12px 36px #22313c36, 0 0 0 1px #30343725 }
     iframe.compact { width: 272px; height: 50px }
     @media (max-width: 680px) { span { display: none } }
-    @media (max-width: 420px) { label { font-size: 0 } select { font-size: 13px } }
+    @media (max-width: 520px) { label { font-size: 0; gap: 0 } select { font-size: 13px } header { gap: 6px; flex-wrap: wrap } }
   </style>
 </head>
 <body>
   <header>
     <strong>桌面小贴士</strong>
-    <span>界面预览 · 示例数据仅保存在浏览器中</span>
+    <!-- description -->
     <label>窗口尺寸
-      <select>
+      <select id="size" aria-label="窗口尺寸">
         <option value="380">默认 · 380 宽</option>
         <option value="360">最小 · 360 × 380</option>
         <option value="950">宽屏 · 950 × 720</option>
@@ -43,7 +44,7 @@
   <template><!-- app --></template>
   <script>
     const frame = document.querySelector('iframe')
-    const size = document.querySelector('select')
+    const size = document.querySelector('#size')
     size.onchange = () => {
       frame.classList.remove('compact')
       frame.style.width = 'min(100vw, ' + size.value + 'px)'
