@@ -362,11 +362,12 @@ mod native {
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetCursorPos, GetWindowRect, IsIconic, IsWindowVisible, KillTimer, SetTimer,
-                SetWindowPos, HWND_TOP, MINMAXINFO, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                GetCursorPos, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, KillTimer,
+                SetTimer, SetWindowLongW, SetWindowPos, GWL_STYLE, HWND_TOP, MINMAXINFO,
+                STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE,
                 WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_MOVING, WM_NCDESTROY, WM_SETTINGCHANGE,
-                WM_SHOWWINDOW, WM_SIZE, WM_TIMER,
+                WM_SHOWWINDOW, WM_SIZE, WM_STYLECHANGING, WM_TIMER, WS_CAPTION,
             },
         },
     };
@@ -431,6 +432,27 @@ mod native {
         // SAFETY: Tauri setup runs on the thread that owns this HWND. No ref-data is retained.
         if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, 0) } == 0 {
             return Err(io::Error::other("无法初始化小贴士贴边控制。").into());
+        }
+        // Tao 的无装饰顶层窗口仍带 WS_CAPTION，透明背景会透出系统标题栏。
+        // 仅去掉标题栏，保留 WS_THICKFRAME 供边缘缩放。
+        // SAFETY: This is the live main window on its owning thread.
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            if style & WS_CAPTION != 0 {
+                SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_CAPTION) as i32);
+                if SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error().into());
+                }
+            }
         }
         refresh_region(hwnd, false, None);
         Ok(())
@@ -557,7 +579,12 @@ mod native {
             // SAFETY: Remove the callback from its live owner before completing destruction.
             unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID) };
         }
-        // SAFETY: Forward messages to the original chain with their unmodified arguments.
+        // Tao 在显隐、切换置顶等操作时可能重新写入完整窗口样式。
+        if msg == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0 {
+            // SAFETY: WM_STYLECHANGING supplies a writable STYLESTRUCT for this call.
+            unsafe { (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION };
+        }
+        // SAFETY: Forward messages to the original chain.
         let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
         let mut dock = DOCK.get();
         match msg {
