@@ -94,9 +94,8 @@ def tab_highlight(page, theme):
     assert bar.evaluate("""bar => {
         const focus = bar.querySelector(':focus-visible')
         if (!focus || !bar.querySelector('.tab-btn:hover')) return false
-        const mark = getComputedStyle(focus, '::after')
         const icons = bar.querySelectorAll('.tab-highlight svg')
-        return parseFloat(mark.height) > 0 && parseFloat(mark.bottom) + parseFloat(mark.height) <= 0
+        return getComputedStyle(focus, '::after').content === 'none'
             && [...bar.querySelectorAll('.tab-btn')].every((button, i) => {
                 const s = getComputedStyle(button)
                 const icon = button.querySelector('svg').getBoundingClientRect()

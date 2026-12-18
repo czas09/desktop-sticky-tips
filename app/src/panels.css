@@ -45,16 +45,11 @@
 .tab-group .tab-btn,.tab-highlight > span {
   flex:1; min-width:0; display:grid; place-items:center; height:32px; padding:0;
 }
-.tab-group .tab-btn { position:relative; background:transparent; color:var(--sub); transition:color .16s ease }
+.tab-group .tab-btn { background:transparent; color:var(--sub); transition:color .16s ease }
 .tab-group .tab-btn:hover { color:var(--ink) }
 .tab-group .tab-btn:focus-visible { outline:none }
-.tab-group .tab-btn:focus-visible::after {
-  content:""; position:absolute; bottom:-3px; width:16px; height:2px; border-radius:1px;
-  background:var(--accent-primary); pointer-events:none;
-}
 @media (forced-colors:active) {
   .tab-highlight { forced-color-adjust:none; background:Highlight; color:HighlightText }
-  .tab-group .tab-btn:focus-visible::after { forced-color-adjust:none; background:ButtonText }
 }
 .btn-primary:focus-visible { outline-color:#26200c }
 .panel-menu {
