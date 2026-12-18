@@ -823,7 +823,9 @@ dependencies = [
  "url",
  "uuid",
  "window-vibrancy 0.7.1",
+ "windows",
  "windows-sys 0.61.2",
+ "windows-version",
 ]
 
 [[package]]

@@ -354,22 +354,24 @@ mod native {
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
-            MonitorFromWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, RGN_AND,
-            RGN_ERROR,
+            MonitorFromWindow, RedrawWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RGN_AND, RGN_ERROR,
         },
         UI::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetCursorPos, GetWindowRect, IsIconic, IsWindowVisible, KillTimer, SetTimer,
-                SetWindowPos, HWND_TOP, MINMAXINFO, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                GetCursorPos, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, KillTimer,
+                SetTimer, SetWindowLongW, SetWindowPos, GWL_STYLE, HWND_TOP, MINMAXINFO,
+                STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE,
                 WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_MOVING, WM_NCDESTROY, WM_SETTINGCHANGE,
-                WM_SHOWWINDOW, WM_SIZE, WM_TIMER,
+                WM_SHOWWINDOW, WM_SIZE, WM_STYLECHANGING, WM_TIMER, WS_CAPTION,
             },
         },
     };
+    use windows_version::OsVersion;
 
     const TIMER_ID: usize = 0x5449_5053;
     const TIMER_MS: u32 = 60;
@@ -426,13 +428,61 @@ mod native {
         static FULL_SIZE: Cell<Option<LogicalSize<f64>>> = const { Cell::new(None) };
     }
 
+    fn needs_caption_fix(os: OsVersion, server: bool) -> bool {
+        // Windows 11 仍报告 10.0，从构建号 22000 起保留 Tao 原有窗口样式。
+        !server && os.major == 10 && os.minor == 0 && (10240..22000).contains(&os.build)
+    }
+
+    #[test]
+    fn caption_fix_only_on_windows_10() {
+        let client = |build| needs_caption_fix(OsVersion::new(10, 0, 0, build), false);
+        assert!(client(10240));
+        assert!(client(19045));
+        assert!(!client(22000));
+        assert!(!client(22631));
+        assert!(!client(26100));
+        assert!(!needs_caption_fix(OsVersion::new(10, 0, 0, 20348), true));
+        assert!(!needs_caption_fix(OsVersion::new(0, 0, 0, 0), false));
+    }
+
     pub(super) fn install(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
         let hwnd = window.hwnd()?.0;
-        // SAFETY: Tauri setup runs on the thread that owns this HWND. No ref-data is retained.
-        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, 0) } == 0 {
+        let fix_caption = needs_caption_fix(OsVersion::current(), windows_version::is_server());
+        // SAFETY: The owning thread passes a boolean by value for subsequent style changes.
+        if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, fix_caption as usize) }
+            == 0
+        {
             return Err(io::Error::other("无法初始化小贴士贴边控制。").into());
         }
+        if fix_caption {
+            remove_caption(hwnd)?;
+        }
         refresh_region(hwnd, false, None);
+        Ok(())
+    }
+
+    fn remove_caption(hwnd: HWND) -> io::Result<()> {
+        // Tao 的无装饰顶层窗口仍带 WS_CAPTION，透明背景会透出系统标题栏。
+        // 仅去掉标题栏，保留 WS_THICKFRAME 供边缘缩放。
+        // SAFETY: This is the live main window on its owning thread.
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            if style & WS_CAPTION != 0 {
+                SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_CAPTION) as i32);
+                if SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error().into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -548,7 +598,7 @@ mod native {
         wparam: WPARAM,
         lparam: LPARAM,
         _subclass_id: usize,
-        _ref_data: usize,
+        fix_caption: usize,
     ) -> LRESULT {
         if msg == WM_NCDESTROY {
             stop_timer(hwnd);
@@ -557,8 +607,29 @@ mod native {
             // SAFETY: Remove the callback from its live owner before completing destruction.
             unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID) };
         }
-        // SAFETY: Forward messages to the original chain with their unmodified arguments.
+        // Tao 在显隐、切换置顶等操作时可能重新写入完整窗口样式。
+        if fix_caption != 0 && msg == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0
+        {
+            // SAFETY: WM_STYLECHANGING supplies a writable STYLESTRUCT for this call.
+            unsafe { (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION };
+        }
+        // SAFETY: Forward messages to the original chain.
         let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        // Windows 10 可能在唤回透明窗口时复用移除标题栏前的画面。
+        if fix_caption != 0
+            && ((msg == WM_SHOWWINDOW && wparam != 0)
+                || (msg == WM_ACTIVATE && wparam & 0xffff != 0))
+        {
+            // SAFETY: Queue a repaint of the live window and its children, without reentering paint.
+            unsafe {
+                RedrawWindow(
+                    hwnd,
+                    null_mut(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+                );
+            }
+        }
         let mut dock = DOCK.get();
         match msg {
             WM_ENTERSIZEMOVE => {

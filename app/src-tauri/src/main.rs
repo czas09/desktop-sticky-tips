@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bridge;
+mod browser;
 mod db;
 mod desktop;
 mod git;
@@ -62,6 +63,7 @@ fn main() {
             db::apply_changes,
             db::change_data_directory,
             metadata::page_metadata,
+            browser::browser_page,
             exit_app,
             show_window,
             open_bookmark,

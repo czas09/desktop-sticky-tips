@@ -30,20 +30,28 @@
 .current-panel:hover,.panel-option:hover { background:var(--surface-pill) }
 .current-panel .character-mark { width:22px; height:22px }
 .tab-group {
-  position:relative; isolation:isolate; flex:none; display:flex; align-items:stretch; gap:2px;
-  padding:4px; margin:0 15px 14px; border-radius:10px; background:var(--well);
+  --tab-gap:2px; --tab-inset:4px;
+  position:relative; isolation:isolate; flex:none; display:flex; align-items:stretch; gap:var(--tab-gap);
+  padding:var(--tab-inset); margin:0 15px 14px; border-radius:10px; background:var(--well);
 }
-.tab-group::before {
-  content:""; position:absolute; z-index:-1; top:4px; left:4px;
-  width:calc((100% - 6px) / var(--count) - 2px); height:32px;
-  background:var(--fill); border-radius:7px;
-  transform:translateX(calc(var(--index) * (100% + 2px)));
-  transition:transform .24s cubic-bezier(.2,.8,.2,1);
+/* 两层图标对齐，只移动黄底层的裁剪区域，经过的图标随覆盖范围变成深色。 */
+.tab-highlight {
+  position:absolute; inset:var(--tab-inset); display:flex; gap:var(--tab-gap); pointer-events:none;
+  background:var(--fill); color:var(--accent-primary-fg);
+  --step:calc((100% + var(--tab-gap)) / var(--count));
+  clip-path:inset(0 calc((var(--count) - 1 - var(--index)) * var(--step)) 0 calc(var(--index) * var(--step)) round 7px);
+  transition:clip-path .24s cubic-bezier(.2,.8,.2,1);
 }
-.tab-group .tab-btn { flex:1; min-width:0; display:grid; place-items:center; height:32px; padding:0; border-radius:7px }
-.tab-group .tab-btn:hover { background:var(--surface-pill); color:var(--accent-primary) }
-.tab-group .tab-btn.is-active { background:none; color:#26200c }
-.tab-btn.is-active:focus-visible,.btn-primary:focus-visible { outline-color:#26200c }
+.tab-group .tab-btn,.tab-highlight > span {
+  flex:1; min-width:0; display:grid; place-items:center; height:32px; padding:0;
+}
+.tab-group .tab-btn { background:transparent; color:var(--sub); transition:color .16s ease }
+.tab-group .tab-btn:hover { color:var(--ink) }
+.tab-group .tab-btn:focus-visible { outline:none }
+@media (forced-colors:active) {
+  .tab-highlight { forced-color-adjust:none; background:Highlight; color:HighlightText }
+}
+.btn-primary:focus-visible { outline-color:#26200c }
 .panel-menu {
   color:var(--ink); background:var(--panel-solid); border:1px solid var(--border-subtle);
   width:min(340px,92%); max-height:88dvh; padding:14px; border-radius:11px;

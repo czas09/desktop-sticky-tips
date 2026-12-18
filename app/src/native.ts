@@ -121,6 +121,17 @@ export const revealPath = (path: string) => desktop
 export const chooseDirectory = () => desktop ? open({ directory: true, multiple: false, title: '选择小贴士数据目录' }) : Promise.resolve(null)
 export const changeDirectory = async (directory: string): Promise<Snapshot> =>
   accept(await invoke<Raw>('change_data_directory', { directory, uid }))
+export const browserPage = async () => {
+  if (!desktop) return null
+  let timer: number | undefined
+  try {
+    return await Promise.race([
+      invoke<{ url: string, title: string } | null>('browser_page'),
+      new Promise<null>(resolve => { timer = window.setTimeout(() => resolve(null), 2300) }),
+    ])
+  } catch { return null }
+  finally { window.clearTimeout(timer) }
+}
 export const pageMetadata = (url: string, includeTitle: boolean): Promise<PageMetadata> => desktop
   ? invoke('page_metadata', { url, includeTitle }) : Promise.resolve({ title: null, faviconUrl: null })
 export const listProjects = (): Promise<LaunchProject[]> => desktop ? invoke('list_projects') : Promise.resolve([])
