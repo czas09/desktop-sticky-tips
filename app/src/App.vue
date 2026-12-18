@@ -10,11 +10,11 @@ import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
-import { clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
+import { browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
 import { copyPanelNames, libraryGroups, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
-type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean }
+type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean, editedUrl?: boolean, editedTitle?: boolean }
 import SettingsDrawer from './SettingsDrawer.vue'
 import { allPanels, tabSettings } from './model'
 const data = ref<AppData>(initialData())
@@ -282,14 +282,22 @@ async function create(kind: Editor['kind'], category?: string) {
   const form = makeEditor(kind)
   if (category) form.category = category
   if (kind !== 'bookmark') return
+  form.lookup = true
   try {
+    const page = await browserPage()
+    if (editor.value !== form || form.url || form.editedUrl) return
+    if (page && webUrl(page.url)) {
+      form.url = page.url
+      if (!form.title.trim() && !form.editedTitle) form.title = page.title.trim().slice(0, 120)
+      // 保存后由 fetchIcon 获取图标，取消时不请求当前网页。
+      return
+    }
     const text = (await clipboardRead()).trim()
-    if (editor.value !== form || form.url || !webUrl(text)) return
+    if (editor.value !== form || form.url || form.editedUrl || !webUrl(text)) return
     form.url = text
-    form.lookup = true
     const result = await pageMetadata(text, true)
-    if (editor.value === form && form.url === text) {
-      if (!form.title.trim() && result.title) form.title = result.title
+    if (editor.value === form && form.url === text && !form.editedUrl) {
+      if (!form.title.trim() && !form.editedTitle && result.title) form.title = result.title
       form.faviconUrl = result.faviconUrl ?? undefined
     }
   } catch { /* 剪贴板为空、无权限或站点不响应时保留手动录入。 */ }
@@ -547,7 +555,7 @@ async function toggleCompact() {
       <form class="drawer" role="dialog" aria-modal="true" :aria-label="`${copyPanelNames[editor.kind]}编辑`" @submit.prevent="submitEditor">
         <header class="drawer-header"><h2>{{ editor.id ? '编辑' : '新建' }}{{ copyPanelNames[editor.kind] }}</h2><button type="button" class="icon-btn" aria-label="关闭编辑" @click="editor = null"><X :size="17"/></button></header>
         <div class="drawer-body">
-          <label class="field">{{ editor.kind === 'prompt' ? '标题' : '名称' }}<input v-model="editor.title" v-focus maxlength="120" :required="editor.kind !== 'path'" :placeholder="editor.kind === 'path' ? '留空使用文件或文件夹名称' : editor.lookup ? '正在尝试读取网页标题…' : '输入名称'"></label>
+          <label class="field">{{ editor.kind === 'prompt' ? '标题' : '名称' }}<input v-model="editor.title" @input="editor.editedTitle = true" v-focus maxlength="120" :required="editor.kind !== 'path'" :placeholder="editor.kind === 'path' ? '留空使用文件或文件夹名称' : editor.lookup ? '正在尝试读取网页标题…' : '输入名称'"></label>
           <template v-if="editor.kind === 'path'">
             <label class="field">本地路径<input v-model="editor.content" required placeholder="D:\项目\AGENTS.md"></label>
             <div v-if="desktopMode" class="directory-row">
@@ -556,7 +564,7 @@ async function toggleCompact() {
             </div>
           </template>
           <label v-else-if="editor.kind !== 'bookmark'" class="field">{{ editor.kind === 'command' ? '指令内容' : '正文' }}<textarea ref="bodyInput" v-model="editor.content" :class="{ 'command-text': editor.kind === 'command' }" rows="5" maxlength="30000" required :placeholder="editor.kind === 'command' ? '输入指令，支持多行' : '使用 {{变量}} 为可快速替换的文本留空'"></textarea></label>
-          <label v-else class="field">网址<input v-model="editor.url" type="url" required placeholder="https://example.com" @input="editor.faviconUrl = undefined"></label>
+          <label v-else class="field">网址<input v-model="editor.url" type="url" required placeholder="https://example.com" @input="editor.editedUrl = true; editor.faviconUrl = undefined"></label>
           <template v-if="editor.kind === 'prompt'">
             <div class="tag-entry variable-entry">
               <input v-model="variable" placeholder="变量名，如原文" aria-label="变量名" maxlength="100" @keydown.enter.prevent="!$event.isComposing && insertVariable(variable)">
