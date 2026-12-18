@@ -3,6 +3,7 @@
 一个适用于 Windows 10 / 11 x64 的桌面小窗。待办、提示词、网址、常用指令、字符、启动、提醒、Git 和路径共用一个单栏窗口，条目和设置保存在本地。应用基于 Tauri 2、Vue 3 和 TypeScript。
 
 - [前端界面与交互设计指引](前端界面与交互设计指引.md) · 正式版截图、样式参数、组件复用与验收清单
+- [界面与交互设计技能包](.agents/skills/ui-interaction-guide/SKILL.md) · 在 Codex 中用 `$ui-interaction-guide` 咨询控件、键盘、布局与反馈的设计取舍
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
 - [用量页签设计与开发方案](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（模拟数据，含第十个页签）

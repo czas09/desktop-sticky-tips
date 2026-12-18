@@ -1,0 +1,4 @@
+interface:
+  display_name: "界面与交互设计指南"
+  short_description: "从用户意图出发，权衡控件、按键、焦点、视觉层级和操作反馈的设计选择"
+  default_prompt: "请用 $ui-interaction-guide 给出这段交互的推荐方案，说明理由、适用条件和可能的例外。"
