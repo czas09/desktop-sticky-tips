@@ -125,7 +125,7 @@ fn favicon(url: Url) -> Option<String> {
 
 fn metadata(url: Url, include_title: bool) -> PageMetadata {
     let mut result = PageMetadata::default();
-    let mut icon = None;
+    let mut icons = Vec::new();
     let mut origin = url.clone();
     if let Some((page, mime, bytes)) = fetch(url, 384 * 1024) {
         if mime.is_empty() || mime.contains("html") {
@@ -145,7 +145,7 @@ fn metadata(url: Url, include_title: bool) -> PageMetadata {
                 });
             }
             let link = Selector::parse("link[rel][href]").unwrap();
-            icon = document
+            let candidates = document
                 .select(&link)
                 .filter(|element| {
                     element.attr("rel").is_some_and(|rel| {
@@ -155,13 +155,25 @@ fn metadata(url: Url, include_title: bool) -> PageMetadata {
                         })
                     })
                 })
-                .find_map(|element| page.join(element.attr("href")?).ok());
+                .filter_map(|element| page.join(element.attr("href")?).ok())
+                .filter(|url| matches!(url.scheme(), "https" | "http"));
+            for candidate in candidates {
+                if !icons.contains(&candidate) {
+                    icons.push(candidate);
+                    if icons.len() == 3 {
+                        break;
+                    }
+                }
+            }
         }
         origin = page;
     }
-    result.favicon_url = icon
-        .and_then(favicon)
-        .or_else(|| favicon(origin.join("/favicon.ico").ok()?));
+    if let Ok(default) = origin.join("/favicon.ico") {
+        if !icons.contains(&default) {
+            icons.push(default);
+        }
+    }
+    result.favicon_url = icons.into_iter().find_map(favicon);
     result
 }
 
