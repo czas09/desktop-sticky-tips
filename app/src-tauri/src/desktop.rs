@@ -354,8 +354,8 @@ mod native {
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
-            MonitorFromWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, RGN_AND,
-            RGN_ERROR,
+            MonitorFromWindow, RedrawWindow, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RGN_AND, RGN_ERROR,
         },
         UI::{
             HiDpi::GetDpiForWindow,
@@ -615,6 +615,21 @@ mod native {
         }
         // SAFETY: Forward messages to the original chain.
         let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        // Windows 10 可能在唤回透明窗口时复用移除标题栏前的画面。
+        if fix_caption != 0
+            && ((msg == WM_SHOWWINDOW && wparam != 0)
+                || (msg == WM_ACTIVATE && wparam & 0xffff != 0))
+        {
+            // SAFETY: Queue a repaint of the live window and its children, without reentering paint.
+            unsafe {
+                RedrawWindow(
+                    hwnd,
+                    null_mut(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+                );
+            }
+        }
         let mut dock = DOCK.get();
         match msg {
             WM_ENTERSIZEMOVE => {
