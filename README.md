@@ -6,6 +6,7 @@
 - [界面与交互设计技能包](.agents/skills/ui-interaction-guide/SKILL.md) · 在 Codex 中用 `$ui-interaction-guide` 咨询控件、键盘、布局与反馈的设计取舍
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
+- [磁盘占用交互原型](设计稿-磁盘占用.md) · 预览步骤、按需扫描和内存对照
 - [待办分组与子待办原型](demo/todo-preview.html) · [深色预览](app/design/guide/todo-groups.png) · [浅色预览](app/design/guide/todo-subtask.png) · [操作说明与方案对比](前端界面与交互设计指引.md#todo-prototype)
 - [用量采集与计价规则](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（点击导航末尾的四角星图标，再点「刷新用量」查看 AI 会话用量，使用模拟数据）
 - [正式版界面预览](demo/preview.html) · 下载后用 Edge 或 Chrome 双击打开，体验十个页签和设置抽屉
