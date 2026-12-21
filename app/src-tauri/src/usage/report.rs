@@ -21,6 +21,7 @@ pub struct Item {
 #[derive(Default)]
 pub struct Report {
     pub status: Status,
+    boundaries: [i64; 4],
     pub sessions: BTreeMap<String, Vec<Item>>,
 }
 
@@ -138,6 +139,7 @@ impl Report {
             confirmed.get(&key).is_none_or(|first| *first >= *at)
         });
         let mut report = Self {
+            boundaries: Self::boundaries(status.as_of),
             status,
             ..Default::default()
         };
@@ -225,9 +227,18 @@ pub struct Query {
     cursor: Option<usize>,
     limit: Option<usize>,
 }
-impl Query {
-    fn range(&self) -> (i64, i64) {
-        let day = Local::now().date_naive();
+impl Report {
+    // 固定刷新当时的自然日边界，跨日或切换时区后翻页仍查询同一时段。
+    fn boundaries(as_of: i64) -> [i64; 4] {
+        let day = if as_of > 0 {
+            Local
+                .timestamp_millis_opt(as_of)
+                .single()
+                .unwrap_or_else(Local::now)
+        } else {
+            Local::now()
+        }
+        .date_naive();
         let midnight = |day: NaiveDate| {
             // 夏令时可能跳过零点，取这一天实际存在的第一个本地时刻。
             let start = day.and_hms_opt(0, 0, 0).unwrap();
@@ -242,21 +253,25 @@ impl Query {
                     |time| time.timestamp_micros(),
                 )
         };
-        let n = match self.period {
-            Period::Today => 1,
-            Period::Week => 7,
-            Period::Month => 30,
+        [
+            midnight(day),
+            midnight(day - chrono::Days::new(6)),
+            midnight(day - chrono::Days::new(29)),
+            midnight(day.succ_opt().unwrap()),
+        ]
+    }
+    fn range(&self, period: Period) -> (i64, i64) {
+        let [today, week, month, end] = self.boundaries;
+        let start = match period {
+            Period::Today => today,
+            Period::Week => week,
+            Period::Month => month,
             Period::All => 0,
         };
-        (
-            if n == 0 {
-                0
-            } else {
-                midnight(day - chrono::Days::new(n - 1))
-            },
-            midnight(day.succ_opt().unwrap()),
-        )
+        (start, end)
     }
+}
+impl Query {
     fn matches(&self, item: &Item) -> bool {
         self.source
             .as_ref()
@@ -333,7 +348,7 @@ fn row<'a>(id: &str, items: impl Iterator<Item = &'a Item>) -> Option<Row> {
 
 impl Report {
     pub fn snapshot(&self, q: Query, revision: u64) -> Snapshot {
-        let (from, to) = q.range();
+        let (from, to) = self.range(q.period);
         let mut summary = Sum::default();
         let mut sources = BTreeMap::<String, Sum>::new();
         let mut models = BTreeMap::<String, Sum>::new();
@@ -373,7 +388,7 @@ impl Report {
         }
     }
     pub fn detail(&self, q: Query, id: &str) -> Option<Detail> {
-        let (from, to) = q.range();
+        let (from, to) = self.range(q.period);
         let items: Vec<_> = self
             .sessions
             .get(id)?

@@ -589,8 +589,7 @@ async function toggleCompact() {
           @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
         <LaunchPanel v-show="active === 'launch'" />
         <slot name="usage" :visible="active === 'usage' && !compact">
-          <UsagePanel :visible="active === 'usage' && !compact"
-            @exit="focusPanel(panels.find(p => p.id !== 'usage')?.id ?? 'usage')" />
+          <UsagePanel :visible="active === 'usage' && !compact" />
         </slot>
         <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="active === 'reminder'" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />

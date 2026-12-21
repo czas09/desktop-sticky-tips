@@ -1,6 +1,5 @@
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { desktopMode } from './native'
 
 export interface Sum {
@@ -27,7 +26,7 @@ export interface Detail { row: Row, calls: Call[], next: number | null }
 export interface Preview {
   snapshot: (q: Query) => Snapshot, session: (q: Query, id: string) => Detail | null
 }
-interface Progress { revision: number, running: boolean, error: boolean, done: number, total: number }
+interface Progress { done: number, total: number }
 
 export const number = (n: number) => n.toLocaleString('en-US')
 export const money = (nano: number) => nano > 0 && nano < 1e6 ? '< $0.001' : '$' + (nano / 1e9).toFixed(3)
@@ -37,10 +36,10 @@ export function estimate(t: Sum, labelMissing = true) {
 }
 export const kinds = ['普通输入', '缓存读取', '缓存写入', '输出']
 export const time = (at: number) => new Date(at).toTimeString().slice(0, 5)
-export function dateLabel(row: Row) {
+export function dateLabel(row: Row, asOf?: number) {
   if (row.dateLabel) return row.dateLabel
   const d = new Date(row.at)
-  const now = new Date()
+  const now = new Date(asOf ?? Date.now())
   if (now.toDateString() === d.toDateString()) return '今天'
   now.setDate(now.getDate() - 1)
   if (now.toDateString() === d.toDateString()) return '昨天'
@@ -58,20 +57,14 @@ export function useUsage(props: { visible: boolean, preview?: Preview }, query: 
   const refreshing = ref(false)
   const refreshed = ref(false)
   const progress = ref('')
-  const shown = ref(true)
   let request = 0
   let loadedQuery: Query | undefined
-  let interval: number | undefined
   let timer: number | undefined
-  const paused = ref(false)
-  const active = computed(() => props.visible && shown.value && !paused.value)
-  watch(() => props.visible, visible => { if (!visible) paused.value = false })
-  const unlisten: (() => void)[] = []
-  const failure = '读取用量失败，已保留上次结果。'
+  const failure = () => snapshot.value ? '读取用量失败，已保留上次结果。' : '读取用量失败，请再次刷新。'
 
   // 分页和详情共用一次发布的版本，过期时从首页重新取到原来的页数。
-  async function load(more = false): Promise<void> {
-    if (!active.value || (!desktopMode && !props.preview)) return
+  async function load(more = false, afterRefresh = false): Promise<void> {
+    if (!snapshot.value && !afterRefresh) return
     const token = ++request
     const q = query.value
     const id = selected.value
@@ -106,8 +99,8 @@ export function useUsage(props: { visible: boolean, preview?: Preview }, query: 
       if (id && !session) selected.value = ''
     } catch (e) {
       if (token !== request) return
-      if (e === 'stale') return void load()
-      error.value = failure
+      if (e === 'stale') return load(false, afterRefresh)
+      error.value = failure()
     } finally {
       if (token === request) loading.value = false
     }
@@ -117,68 +110,44 @@ export function useUsage(props: { visible: boolean, preview?: Preview }, query: 
     window.clearTimeout(timer)
     timer = window.setTimeout(() => { refreshed.value = false }, 1400)
   }
-  async function refresh(mode: 'changed' | 'rebuild' = 'changed') {
-    if (!desktopMode || !active.value || refreshing.value) return
+  async function refresh(rebuild = false) {
+    if (refreshing.value || !props.visible || (!desktopMode && !props.preview)) return
     refreshing.value = true
     refreshed.value = false
     error.value = ''
-    try { await invoke('usage_refresh', { mode }) }
-    catch { refreshing.value = false; error.value = failure }
-  }
-  let generation = 0
-  async function activate() {
-    const current = ++generation
-    window.clearInterval(interval)
-    if (!active.value) {
-      request++
+    try {
+      if (props.preview) {
+        await new Promise(resolve => window.setTimeout(resolve, 450))
+      } else {
+        const channel = new Channel<Progress>(({ done, total }) => {
+          progress.value = total ? '正在索引 ' + done + ' / ' + total : '正在检查本机会话…'
+        })
+        await invoke('usage_refresh', { mode: rebuild ? 'rebuild' : 'changed', progress: channel })
+      }
+      await load(false, true)
+      if (!error.value && !snapshot.value?.status?.failed.some(Boolean)) complete()
+    } catch {
+      error.value = failure()
+    } finally {
+      refreshing.value = false
       progress.value = ''
-      loading.value = refreshing.value = false
-      if (desktopMode) await invoke('usage_active', { active: false })
-      return
     }
-    if (desktopMode) {
-      const visible = await invoke<boolean>('usage_active', { active: true })
-      if (current !== generation) return
-      if (!visible) { shown.value = false; return }
-      interval = window.setInterval(() => void refresh(), 60000)
-      void refresh()
-    }
-    void load()
   }
-  watch([query, () => props.preview], () => {
-    void load()
-  })
+  // 切页和窗口显隐均不触发请求。仅用户操作已加载的快照时查询内存。
+  watch([query, () => props.preview], () => { void load() })
   watch(selected, id => {
     if (!id) detail.value = undefined
     void load()
   })
-  watch(active, activate)
-  onMounted(async () => {
-    if (desktopMode) {
-      unlisten.push(await listen<boolean>('usage-visibility', e => { shown.value = e.payload }))
-      unlisten.push(await listen<Progress>('usage-updated', ({ payload: p }) => {
-        if (!active.value) return
-        refreshing.value = p.running
-        progress.value = p.running && p.total ? '正在索引 ' + p.done + ' / ' + p.total : ''
-        if (p.error) error.value = failure
-        else if (!p.running) complete()
-        if (p.revision !== snapshot.value?.revision || !p.running) void load()
-      }))
-    }
-    if (active.value) void activate()
-  })
-  onBeforeUnmount(() => {
-    window.clearInterval(interval)
-    window.clearTimeout(timer)
-    unlisten.forEach(fn => fn())
-  })
+  onBeforeUnmount(() => window.clearTimeout(timer))
   async function clear() {
-    paused.value = true
+    await invoke('usage_clear_cache')
     request++
-    try { await invoke('usage_clear_cache') }
-    catch (e) { paused.value = false; throw e }
-    snapshot.value = detail.value = undefined
-    selected.value = ''
+    loading.value = refreshed.value = false
+    snapshot.value = undefined
+    detail.value = undefined
+    loadedQuery = undefined
+    error.value = selected.value = ''
   }
-  return { resume: () => { paused.value = false }, snapshot, detail, error, loading, refreshing, refreshed, progress, load, refresh, clear, complete }
+  return { snapshot, detail, error, loading, refreshing, refreshed, progress, load, refresh, clear }
 }

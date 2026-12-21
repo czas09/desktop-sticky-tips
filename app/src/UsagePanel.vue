@@ -7,7 +7,7 @@ import { estimate, kinds, money, number, useUsage, dateLabel, time, label, type 
 import { desktopMode } from './native'
 
 const props = defineProps<{ visible: boolean, preview?: Preview, scene?: string }>()
-const emit = defineEmits<{ recover: [], exit: [] }>()
+const emit = defineEmits<{ recover: [] }>()
 const periods = [{ n: 1, name: '今天' }, { n: 7, name: '近 7 天' }, { n: 30, name: '近 30 天' }, { n: 0, name: '全部' }]
 const period = ref(periods[0])
 const by = ref<'来源' | '模型'>('来源')
@@ -28,8 +28,14 @@ const query = computed(() => ({
   source: by.value === '来源' && filter.value || undefined,
   model: by.value === '模型' && filter.value || undefined
 }))
-const { snapshot, detail: current, loading, refreshing, refreshed, progress, error, refresh: scan, load, clear, complete, resume } = useUsage(props, query, selected)
-const updated = computed(() => props.preview ? demoTime.value : snapshot.value?.status?.as_of ? time(snapshot.value.status.as_of) : '—')
+const { snapshot, detail: current, loading, refreshing, refreshed, progress, error, refresh: scan, load, clear } = useUsage(props, query, selected)
+const rebuild = ref(false)
+const refreshButton = ref<HTMLButtonElement>()
+const updated = computed(() => {
+  if (props.preview) return '模拟数据 · 上次刷新 ' + demoTime.value
+  const at = snapshot.value?.status?.as_of
+  return at ? '上次刷新 ' + new Date(at).toLocaleDateString('zh-CN') + ' ' + time(at) : '—'
+})
 const demoTime = ref('16:00')
 const confirming = ref(false)
 const clearing = ref(false)
@@ -52,7 +58,6 @@ const emptyTitle = computed(() => {
 let origin: HTMLButtonElement | null = null
 let filterOrigin: HTMLButtonElement | null = null
 let offset = 0
-let timer: number | undefined
 
 const groups = computed(() => {
   const map = by.value === '来源' ? snapshot.value?.sources : snapshot.value?.models
@@ -68,7 +73,6 @@ function resetList() {
 watch(period, resetList)
 watch(() => props.scene, (scene, old) => {
   if (scene === 'normal' && old === 'failed') return
-  window.clearTimeout(timer)
   refreshing.value = false
   refreshed.value = false
   demoTime.value = '16:00'
@@ -115,21 +119,17 @@ function escape(e: KeyboardEvent) {
       document.querySelector('dialog[open],.overlay,.opacity-popover,.tab-menu:not([style*="display: none"])')) return
   if (detail.value) void back()
 }
-function reenter() {
+async function refresh() {
+  if (refreshing.value || clearing.value) return
+  const first = !snapshot.value
   cleared.value = false
-  resume()
-}
-function refresh() {
-  if (refreshing.value) return
-  if (!props.preview) return void scan()
-  refreshed.value = false
-  refreshing.value = true
-  timer = window.setTimeout(() => {
-    refreshing.value = false
-    if (props.scene === 'failed') emit('recover')
-    demoTime.value = time(Date.now())
-    complete()
-  }, 650)
+  await scan(rebuild.value)
+  if (error.value) return
+  rebuild.value = false
+  if (props.scene === 'failed') emit('recover')
+  if (props.preview && !first) demoTime.value = time(Date.now())
+  await nextTick()
+  if (first && props.visible && document.activeElement === document.body) refreshButton.value?.focus()
 }
 async function clearIndex() {
   if (clearing.value) return
@@ -139,19 +139,17 @@ async function clearIndex() {
     help.value?.close()
     cleared.value = true
     resetList()
-    emit('exit')
+    rebuild.value = false
   } catch {
     error.value = '清除未完成，请重试。'
     help.value?.close()
   } finally { clearing.value = false }
 }
-watch(() => props.visible, visible => { if (!visible) cleared.value = false })
 onMounted(() => {
   window.addEventListener('keydown', escape)
   short.addEventListener('change', resize)
 })
 onBeforeUnmount(() => {
-  window.clearTimeout(timer)
   window.removeEventListener('keydown', escape)
   short.removeEventListener('change', resize)
 })
@@ -159,9 +157,17 @@ onBeforeUnmount(() => {
 
 <template>
   <section v-show="visible" class="pane usage-panel" aria-label="会话用量">
-    <div v-if="cleared" class="empty-state">
-      已清除本机用量索引
-      <button class="secondary-btn" @click="reenter">重新进入</button>
+    <div v-if="!snapshot" class="widget-body start">
+      <div class="empty-state">
+        <UsageMark :size="30"/>
+        <strong role="status">{{ refreshing ? progress || '正在读取用量…' : cleared ? '已清除本机索引' : '尚未读取用量' }}</strong>
+        <span v-if="error" role="alert">{{ error }}</span>
+        <span v-else>{{ preview ? '点击刷新查看模拟数据。' : desktopMode ? '仅在点击刷新时读取本机模型用量。' : '请在桌面版查看本机用量。' }}</span>
+        <button v-if="desktopMode || preview" class="btn-primary" :aria-disabled="refreshing" @click="refresh">
+          <RefreshCw :size="15" :class="{ spinning: refreshing }"/>{{ refreshing ? '刷新中…' : rebuild ? '刷新并重建索引' : '刷新用量' }}
+        </button>
+        <button class="link-btn" @click="help?.showModal()">计价说明</button>
+      </div>
     </div>
     <template v-else>
     <div v-show="!detail" class="widget-toolbar">
@@ -181,16 +187,16 @@ onBeforeUnmount(() => {
         <button v-for="p in periods" :key="p.n" class="filter-pill" :class="{ 'is-active': period.n === p.n }"
           :aria-pressed="period.n === p.n" @click="period = p">{{ p.name }}</button>
         <button class="icon-btn help" aria-label="计价说明" title="计价说明" aria-haspopup="dialog" @click="help?.showModal()"><CircleHelp :size="16"/></button>
-        <button class="icon-btn" title="刷新用量" aria-label="刷新用量" :aria-disabled="refreshing" @click="refresh">
+        <button ref="refreshButton" class="icon-btn" :title="rebuild ? '刷新并重建索引' : '刷新用量'" :aria-label="rebuild ? '刷新并重建索引' : '刷新用量'" :aria-disabled="refreshing" @click="refresh">
           <Check v-if="refreshed" :size="16"/><RefreshCw v-else :size="16" :class="{ spinning: refreshing }"/>
         </button>
       </div>
     </div>
     <div ref="list" v-show="!detail" class="widget-body">
-      <p v-if="progress" class="notice" role="status">{{ progress }}，当前为部分结果</p>
+      <small class="updated" role="status"><Clock3 :size="13"/>{{ refreshing ? progress || '正在刷新…' : (rebuild ? '下次刷新将重建索引' : updated) }}</small>
       <div v-if="scene === 'failed' || failed || error" class="notice" role="alert">
         <span>{{ error || (failed || 'Antigravity') + ' 读取失败，保留上次结果。' }}</span>
-        <button class="link-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '重试中' : '重试' }}</button>
+        <button class="link-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中' : '刷新' }}</button>
       </div>
       <p v-if="status?.pending || status?.invalid" class="notice" role="status">
         {{ status.pending }} 笔重复候选待核对，{{ status.invalid }} 条记录异常。未确认用量未计入。
@@ -200,7 +206,7 @@ onBeforeUnmount(() => {
         <UsageMark :size="30"/>
         <strong>{{ emptyTitle }}</strong>
         <span v-if="!refreshing">在 Codex 或 Antigravity 完成一次会话后刷新。</span>
-        <button v-if="preview || desktopMode" class="secondary-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '重新检查' }}</button>
+        <button v-if="(preview || desktopMode) && !failed && !error" class="secondary-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '刷新' }}</button>
       </div>
       <template v-else>
         <p v-if="summary.missing" role="status" class="notice">{{ summary.missing }} 次调用未定价，仅计入 Token。占比按已估金额计算。{{ summary.unknown ? '普通输入含未拆分缓存。' : '' }}</p>
@@ -244,7 +250,7 @@ onBeforeUnmount(() => {
           <button class="row session" v-for="s in sessions" :key="s.id" @click="inspect(s, $event)">
             <span class="stack">
               <span class="row-label">{{ label(s) }}</span>
-              <small>{{ dateLabel(s) === '今天' ? s.time ?? time(s.at) : dateLabel(s) }} · {{ s.models.length > 1 ? s.models.length + ' 个模型' : s.models[0] }}</small>
+              <small>{{ dateLabel(s, status?.as_of) === '今天' ? s.time ?? time(s.at) : dateLabel(s, status?.as_of) }} · {{ s.models.length > 1 ? s.models.length + ' 个模型' : s.models[0] }}</small>
             </span>
             <span class="stack right"><strong>{{ s.sum.missing === s.sum.count ? '未定价' : estimate(s.sum) }}</strong>
               <small>{{ number(s.sum.tokens) }} Token</small>
@@ -254,7 +260,6 @@ onBeforeUnmount(() => {
         </div>
         <button v-if="snapshot?.next != null" class="link-btn" :disabled="loading" @click="load(true)">更多会话</button>
       </template>
-      <small class="updated" role="status"><Clock3 :size="13"/>{{ preview ? '模拟数据 · ' : '' }}{{ refreshing ? '正在刷新…' : updated + ' 更新' }}</small>
     </div>
 
     <template v-if="detail">
@@ -268,11 +273,11 @@ onBeforeUnmount(() => {
       <div class="widget-body detail">
         <div v-if="failed || error" class="notice" role="alert">
           <span>{{ error || failed + ' 读取失败，保留上次结果。' }}</span>
-          <button class="link-btn" :disabled="refreshing" @click="refresh">重试</button>
+          <button class="link-btn" :disabled="refreshing" @click="refresh">刷新</button>
         </div>
         <div class="paper bill">
           <div>
-            <b>{{ dateLabel(detail) }} {{ detail.time ?? time(detail.at) }} · {{ by === '模型' && filter ? '所选模型' : '会话' }}估算</b>
+            <b>{{ dateLabel(detail, status?.as_of) }} {{ detail.time ?? time(detail.at) }} · {{ by === '模型' && filter ? '所选模型' : '会话' }}估算</b>
             <strong>{{ estimate(detail.sum) }}</strong>
             <span>{{ number(detail.sum.tokens) }} Token · {{ detail.sum.count }} 次调用</span>
           </div>
@@ -312,16 +317,16 @@ onBeforeUnmount(() => {
       <p>按公开 API 单价折算为美元。订阅实际扣费和剩余额度请查看服务商账单。</p>
       <p>每次调用的普通输入、缓存读写、输出分别计费后相加。输出已包含推理用量。缓存命中率为缓存读取占总输入的比例。</p>
       <p>GPT-6.3 Astra 单次总输入超过 272,000 Token 时，整次采用长上下文价格。缺少价格时只计 Token。</p>
-      <small>{{ preview ? '示例' : '' }}价表 {{ snapshot?.price_version }} · DeepSeek Flash 固定按峰时价估算，不计低峰折扣。其他模型按 Standard 文本费率估算。金额汇总后取三位小数。缓存写按标准短时价，未计独立工具费。命中率仅含缓存可拆分的调用。</small>
+      <small><template v-if="snapshot">{{ preview ? '示例' : '' }}价表 {{ snapshot.price_version }} · </template>DeepSeek Flash 固定按峰时价估算，不计低峰折扣。其他模型按 Standard 文本费率估算。金额汇总后取三位小数。缓存写按标准短时价，未计独立工具费。命中率仅含缓存可拆分的调用。</small>
       <template v-if="desktopMode">
         <p>仅在本机读取用量元数据。索引独立于小贴士数据目录，清除不会改动原始会话。</p>
-        <small v-for="(name,i) in sources" :key="name" class="source-state">{{ name }} · {{ status?.failed[i] ? '读取失败' : status?.found[i] ? '已发现' : '未发现目录' }}</small>
+        <small v-for="(name,i) in sources" :key="name" class="source-state">{{ name }} · {{ !status ? '未检查' : status.failed[i] ? '读取失败' : status?.found[i] ? '已发现' : '未发现目录' }}</small>
         <div v-if="!confirming" class="actions">
-          <button class="link-btn" :disabled="refreshing" @click="help?.close(); scan('rebuild')">重新索引</button>
-          <button class="link-btn" @click="confirming = true">清除本机索引</button>
+          <label><input type="checkbox" v-model="rebuild" :disabled="refreshing">下次刷新时重建索引</label>
+          <button class="link-btn" :disabled="refreshing" @click="confirming = true">清除本机索引</button>
         </div>
         <div v-else>
-          <p>清除后将退出用量页，下次进入时重新扫描。</p>
+          <p>清除后不再显示当前结果。下次点击刷新时重新扫描。</p>
           <div class="actions"><button class="link-btn" :disabled="clearing" @click="confirming = false">取消</button>
             <button class="secondary-btn" :disabled="clearing" @click="clearIndex">确认清除</button></div>
         </div>
@@ -383,6 +388,9 @@ onBeforeUnmount(() => {
 .updated { align-self:center; gap:5px; margin-block:4px }
 .notice { padding:8px 11px; background:var(--soft); font-size:12px; border-radius:7px }
 .notice button { flex:none }
+.start { justify-content:safe center }
+.start .btn-primary { display:inline-flex; align-items:center; gap:6px; margin-top:4px }
+.start .empty-state > :deep(svg) { color:var(--accent-primary) }
 .empty-state { display:grid; justify-items:center; gap:10px }
 .empty-state strong { color:var(--ink); font-size:14px }
 .back { padding:4px 6px; border-radius:7px }

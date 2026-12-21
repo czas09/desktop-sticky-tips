@@ -78,7 +78,6 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             usage::usage_snapshot,
             usage::usage_session,
-            usage::usage_active,
             usage::usage_refresh,
             usage::usage_clear_cache,
             bridge::mcp_admin,

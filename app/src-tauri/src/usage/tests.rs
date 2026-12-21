@@ -348,6 +348,19 @@ fn period_model_paging_and_privacy() {
     assert!(!detail.to_string().contains("PRIVATE"));
     assert!(!page.to_string().contains("PRIVATE"));
     assert!(Usage::default().current(&query()).is_err());
+
+    // 模拟昨天完成的刷新。今天再查列表和详情时，不能让今天的新记录挤掉旧记录。
+    let status = Status {
+        as_of: (today - chrono::Days::new(1)).timestamp_millis(),
+        ..Default::default()
+    };
+    let frozen = Report::build([&b].into_iter(), status);
+    let week = || serde_json::from_value(json!({"period":"Week"})).unwrap();
+    let page = serde_json::to_value(frozen.snapshot(week(), 8)).unwrap();
+    let detail = serde_json::to_value(frozen.detail(week(), &b.session)).unwrap();
+    assert_eq!(page["summary"]["count"], 2);
+    assert_eq!(page["sessions"][0]["at"], b.calls[1].at / 1000);
+    assert_eq!(detail["row"], page["sessions"][0]);
 }
 #[test]
 fn locks_and_missing_cli_tokens() {
