@@ -27,6 +27,8 @@ api.invoke = async (cmd,args) => {
         status:{failed:[0,0,0,0,0], found:[true,false,false,false,false], as_of:Date.now()}}
     case "usage_session":
       if (stale) { stale=false; throw "stale" }
+      if (window.showFlash) return {row,next:null,calls:[{at:row.at,model:"deepseek-v4-flash",priced_as:"deepseek-flash",
+        basis:"响应",counts:sum.counts,cost:12480000,parts:[6000000,480000,0,6000000],prices:[300,6,null,1200],above:0}]}
       return {row,next:null,calls:[{at:row.at,model:row.models[0],basis:"响应",counts:sum.counts,
         cost:sum.cost,parts:[160000000,32000000,0,200000000],prices:[8000,400,10000,40000],above:0}]}
     case "usage_clear_cache": return
@@ -56,6 +58,11 @@ with sync_playwright() as api:
     expect(page.locator('.call-head')).to_contain_text('$0.392')
     expect(page.locator('.detail table')).to_contain_text('$0.160')
     assert page.evaluate("timeline.filter(t=>t[0]==='usage_session').every(t=>t[1].query.revision===4)")
+    button(page,'返回').click()
+    page.evaluate("window.showFlash = true")
+    page.locator('.session').click()
+    expect(page.locator('.detail article')).to_contain_text("峰时价")
+    expect(page.locator('.detail table')).to_contain_text("0.006")
     page.evaluate("fire('usage-visibility',false)")
     page.clock.fast_forward(61000)
     assert refreshes() == 1
@@ -71,6 +78,7 @@ with sync_playwright() as api:
     tab(page, '用量')
     expect(button(page,'返回')).to_be_visible()
     button(page,'计价说明').click()
+    expect(page.get_by_text("DeepSeek Flash 固定按峰时价", exact=False)).to_be_visible()
     button(page,'清除本机索引').click()
     assert not page.evaluate("timeline.some(t=>t[0]==='usage_clear_cache')")
     button(page,'确认清除').click()

@@ -285,7 +285,7 @@ onBeforeUnmount(() => {
             <span v-if="c.reasoning"> · 含推理 {{ number(c.reasoning) }}</span>
           </small>
           <p v-if="c.cost === null" class="missing">{{ c.unknown ? '缓存拆分不完整，输入含未拆分部分' : '没有匹配的模型或分项价格' }}，以下用量未计入金额。</p>
-          <small v-if="c.cost != null" class="rate">{{ c.above ? '长上下文' : '标准价' }} · 输入共 {{ number(c.counts[0]+c.counts[1]+c.counts[2]) }} Token
+          <small v-if="c.cost != null" class="rate">{{ c.priced_as === 'deepseek-flash' ? '峰时价' : c.above ? '长上下文' : '标准价' }} · 输入共 {{ number(c.counts[0]+c.counts[1]+c.counts[2]) }} Token
             <span v-if="c.above">，超过 {{ number(c.above) }}，整次采用长上下文费率</span>
             <span v-if="c.counts[2]"> · 按短时缓存写入估算</span>
           </small>
@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
       <p>按公开 API 单价折算为美元。订阅实际扣费和剩余额度请查看服务商账单。</p>
       <p>每次调用的普通输入、缓存读写、输出分别计费后相加。输出已包含推理用量。缓存命中率为缓存读取占总输入的比例。</p>
       <p>GPT-6.3 Astra 单次总输入超过 272,000 Token 时，整次采用长上下文价格。缺少价格时只计 Token。</p>
-      <small>{{ preview ? '示例' : '' }}价表 {{ snapshot?.price_version }} · 按当前 Standard 文本费率估算，金额汇总后取三位小数。缓存写按标准短时价，未计独立工具费。命中率仅含缓存可拆分的调用。</small>
+      <small>{{ preview ? '示例' : '' }}价表 {{ snapshot?.price_version }} · DeepSeek Flash 固定按峰时价估算，不计低峰折扣。其他模型按 Standard 文本费率估算。金额汇总后取三位小数。缓存写按标准短时价，未计独立工具费。命中率仅含缓存可拆分的调用。</small>
       <template v-if="desktopMode">
         <p>仅在本机读取用量元数据。索引独立于小贴士数据目录，清除不会改动原始会话。</p>
         <small v-for="(name,i) in sources" :key="name" class="source-state">{{ name }} · {{ status?.failed[i] ? '读取失败' : status?.found[i] ? '已发现' : '未发现目录' }}</small>

@@ -1,12 +1,17 @@
 {
-  "version": "2026-12-21",
+  "version": "2026-12-21.1",
   "tier": "Standard",
   "unit": "milli-USD / 1M tokens",
   "sources": {
+    "DeepSeek": "https://api-docs.deepseek.com/quick_start/pricing/",
     "OpenAI": "https://developers.openai.com/api/docs/pricing",
     "Google": "https://aistudio.google.com/docs/pricing"
   },
   "models": {
+    "deepseek-flash": {
+      "vendor": "DeepSeek",
+      "rates": [300, 6, null, 1200]
+    },
     "gpt-6.3-astra": {
       "vendor": "OpenAI",
       "rates": [8000, 400, 10000, 40000],
@@ -157,6 +162,8 @@
     }
   },
   "aliases": {
+    "deepseek-v4-flash": "deepseek-flash",
+    "deepseek-v4-flash-vision-exp": "deepseek-flash",
     "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen",
     "gemini-4-carbon-medium": "gemini-4-carbon",

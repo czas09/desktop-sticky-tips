@@ -82,7 +82,7 @@ export function preview(scene: string): Preview {
     })
     if (q.sort === 'Cost') sessions.sort((a,b) => b.sum.cost - a.sum.cost)
     if (q.sort === 'Tokens') sessions.sort((a,b) => b.sum.tokens - a.sum.tokens)
-    return { summary, sessions, count: sessions.length, next: null, revision: 1, price_version: '2026-12-21',
+    return { summary, sessions, count: sessions.length, next: null, revision: 1, price_version: '2026-12-21.1',
       sources: group(true), models: group(false) }
   }
   return { snapshot: get, session(q, id) {

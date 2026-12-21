@@ -93,3 +93,19 @@ fn published_examples() {
     assert_eq!(quote("gpt-6.3-astra-test", [1; 4], true).cost, None);
     assert_eq!(quote("gemini-4-neon", [1; 4], true).cost, None);
 }
+
+#[test]
+fn deepseek_flash_peak_and_legacy_names() {
+    for name in [
+        "deepseek-flash",
+        "deepseek-v4-flash",
+        "deepseek-v4-flash-vision-exp",
+    ] {
+        let q = quote(name, [1000000, 1000000, 0, 1000000], true);
+        assert_eq!(q.priced_as, Some("deepseek-flash"));
+        assert_eq!(q.cost, Some(1_506_000_000));
+    }
+    assert_eq!(quote("deepseek-flash", [1, 0, 1, 0], true).cost, None);
+    assert_eq!(quote("deepseek-flash", [1, 0, 0, 0], false).cost, None);
+    assert_eq!(quote("deepseek-other", [1, 0, 0, 0], true).cost, None);
+}
