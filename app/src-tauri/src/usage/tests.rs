@@ -457,3 +457,72 @@ fn codex_append_after_discovery_uses_the_matching_stamp() {
     assert_eq!(index.report().sessions.values().next().unwrap().len(), 3);
     assert_eq!(scan(&mut index, &roots, false).status.total, 0);
 }
+
+#[test]
+fn large_generator_preserves_late_model_and_bad_record_detection() {
+    use prost::encoding::{encode_key, encode_varint, WireType};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut index, roots) = setup(tmp.path());
+    let db = db(&roots.gemini.join("antigravity/conversations/large.db"));
+    let mut info = vec![];
+    let padding = 7 * 1024 * 1024;
+    encode_key(2, WireType::LengthDelimited, &mut info);
+    encode_varint(padding as u64, &mut info);
+    info.resize(info.len() + padding, 0);
+    encode_key(19, WireType::LengthDelimited, &mut info);
+    info.push(13);
+    info.extend_from_slice(b"gemini-4-neon");
+    // 只有 CLI 需要的 last_step_index 映射也在大字段之后。
+    let mut map = vec![];
+    for (tag, value) in [(1, "last_step_index"), (2, "6")] {
+        encode_key(tag, WireType::LengthDelimited, &mut map);
+        encode_varint(value.len() as u64, &mut map);
+        map.extend_from_slice(value.as_bytes());
+    }
+    encode_key(20, WireType::LengthDelimited, &mut info);
+    encode_varint(map.len() as u64, &mut info);
+    info.extend_from_slice(&map);
+    let mut generator = vec![];
+    encode_key(1, WireType::LengthDelimited, &mut generator);
+    encode_varint(info.len() as u64, &mut generator);
+    generator.extend_from_slice(&info);
+    db.execute("UPDATE gen_metadata SET data=?1 WHERE idx=1", [&generator])
+        .unwrap();
+    db.execute("DELETE FROM steps WHERE idx=2", []).unwrap();
+    let report = scan(&mut index, &roots, false);
+    assert_eq!(report.status.failed, [0; 5]);
+    assert_eq!(report.status.invalid, 0);
+    let items = report.sessions.values().next().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].call.model, "gemini-4-neon");
+    assert!(items[0].quote.priced_as.is_some());
+    let mut cli = Batch {
+        channel: Channel::Cli,
+        ..Default::default()
+    };
+    let models =
+        antigravity::read(db.path().unwrap().as_ref(), &Keys(vec![42; 32]), &mut cli).unwrap();
+    assert_eq!(models[&7], "gemini-4-neon");
+    assert_eq!(cli.invalid, 0);
+    // 旧指纹即使源文件没变也要失效，刷新后再进入无需重复读取。
+    drop(index);
+    let cache = Connection::open(tmp.path().join("index.sqlite3")).unwrap();
+    cache
+        .execute("UPDATE files SET stamp=replace(stamp,'ag2:', 'ag1:')", [])
+        .unwrap();
+    drop(cache);
+    let (mut index, _) = setup(tmp.path());
+    let migrated = scan(&mut index, &roots, false);
+    assert_eq!(migrated.status.total, 1);
+    assert_eq!(migrated.status.invalid, 0);
+    assert_eq!(scan(&mut index, &roots, false).status.total, 0);
+    generator.pop();
+    db.execute("UPDATE gen_metadata SET data=?1 WHERE idx=1", [&generator])
+        .unwrap();
+    let report = scan(&mut index, &roots, false);
+    assert_eq!(report.status.invalid, 1);
+    assert_eq!(
+        report.sessions.values().next().unwrap()[0].call.model,
+        "未识别的模型"
+    );
+}

@@ -1,6 +1,9 @@
 use super::*;
-use prost::Message;
-use rusqlite::{Connection, OpenFlags, Transaction};
+use prost::{
+    encoding::{decode_key, decode_varint, WireType},
+    Message,
+};
+use rusqlite::{blob::Blob, Connection, OpenFlags, Transaction};
 use std::{path::Path, time::Duration};
 
 #[derive(Clone, Message)]
@@ -54,6 +57,60 @@ struct Tokens {
     response: Vec<u8>,
 }
 
+// 生成器的模型字段可能在数 MiB 的历史之后。大记录只读字段头和需要的
+// 字段，不把无关内容复制进内存。仍由 prost 解码模型和 CLI 步骤映射。
+fn large_generator(blob: &Blob<'_>, cli: bool) -> Result<Generator> {
+    let mut info = Info::default();
+    let mut remaining: usize = 4 * 1024 * 1024;
+    let mut fields = 100_000usize;
+    let mut pos = 0;
+    let end = blob.len();
+    let mut info_end = 0;
+    while pos < end {
+        fields = fields.checked_sub(1).ok_or("生成器字段过多")?;
+        let nested = pos < info_end;
+        let limit = if nested { info_end } else { end };
+        // protobuf 键和长度各至多 10 字节，不越过当前子消息。
+        let mut buf = [0u8; 20];
+        let n = (limit - pos).min(buf.len());
+        blob.read_at_exact(&mut buf[..n], pos)?;
+        let mut head = &buf[..n];
+        let (tag, wire) = decode_key(&mut head)?;
+        let size = match wire {
+            WireType::Varint => {
+                decode_varint(&mut head)?;
+                0
+            }
+            WireType::ThirtyTwoBit => 4,
+            WireType::SixtyFourBit => 8,
+            WireType::LengthDelimited => usize::try_from(decode_varint(&mut head)?)?,
+            _ => return Err("不支持的生成器字段类型".into()),
+        };
+        let start = pos + n - head.len();
+        let next = start
+            .checked_add(size)
+            .filter(|&v| v <= limit)
+            .ok_or("生成器字段不完整")?;
+        if !nested && tag == 1 {
+            if wire != WireType::LengthDelimited {
+                return Err("生成器格式错误".into());
+            }
+            info_end = next;
+            pos = start;
+            continue;
+        }
+        if nested && (matches!(tag, 19 | 21 | 22) || (cli && tag == 20)) {
+            let len = next - pos;
+            remaining = remaining.checked_sub(len).ok_or("生成器元数据超过限制")?;
+            let mut field = vec![0; len];
+            blob.read_at_exact(&mut field, pos)?;
+            info.merge(field.as_slice())?;
+        }
+        pos = next;
+    }
+    Ok(Generator { info: Some(info) })
+}
+
 fn rows<T: Message + Default>(
     tx: &Transaction,
     sql: &str,
@@ -94,8 +151,7 @@ pub fn read(path: &Path, keys: &Keys, batch: &mut Batch) -> Result<HashMap<i64, 
         )
     };
     if exists("gen_metadata")? {
-        let sql="SELECT idx, CASE WHEN length(data)<=4194304 THEN data END FROM gen_metadata WHERE data IS NOT NULL";
-        batch.invalid += rows(&tx, sql, |idx, g: Generator| {
+        let mut register = |idx, g: Generator| {
             let Some(i) = g.info else { return };
             let Some(m) = [i.name, i.fallback, i.last]
                 .iter()
@@ -114,7 +170,21 @@ pub fn read(path: &Path, keys: &Keys, batch: &mut Batch) -> Result<HashMap<i64, 
                 models.insert(step, m.clone());
             }
             gens.insert(idx, m);
-        })?;
+        };
+        // 普通行沿用整条解码。大行只查 rowid，在同一只读事务中分段读取。
+        let sql = "SELECT idx, data FROM gen_metadata WHERE length(data) <= 4194304";
+        batch.invalid += rows(&tx, sql, &mut register)?;
+        let mut stmt =
+            tx.prepare("SELECT idx,rowid FROM gen_metadata WHERE length(data) > 4194304")?;
+        let mut large = stmt.query([])?;
+        while let Some(row) = large.next()? {
+            let blob = tx.blob_open("main", "gen_metadata", "data", row.get(1)?, true)?;
+            match large_generator(&blob, batch.channel == Channel::Cli) {
+                Ok(g) => register(row.get(0)?, g),
+                Err(e) if e.is::<rusqlite::Error>() => return Err(e),
+                Err(_) => batch.invalid += 1,
+            }
+        }
     }
     if !exists("steps")? {
         if batch.channel == Channel::Cli {

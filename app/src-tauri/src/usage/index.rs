@@ -88,8 +88,8 @@ impl File {
         }
         let version = match self.channel {
             Channel::Codex => "cx1",
-            Channel::Cli => "cli1",
-            _ => "ag1",
+            Channel::Cli => "cli2",
+            _ => "ag2",
         };
         Ok((format!("{version}:{s}"), t))
     }
