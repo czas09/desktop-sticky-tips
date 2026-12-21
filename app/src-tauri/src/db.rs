@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const FILE: &str = "sticky-tips.sqlite3";
 const OLD: &str = "sticky-tips.json";
-const LISTS: [&str; 7] = [
+const LISTS: [&str; 8] = [
     "todos",
     "bookmarks",
     "commands",
@@ -19,6 +19,7 @@ const LISTS: [&str; 7] = [
     "prompts",
     "reminders",
     "symbolGroups",
+    "launchProjects",
 ];
 pub fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -164,7 +165,7 @@ fn import(c: &Connection, mut data: V) -> Result<()> {
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| format!("{key}[{i}].id 无效"))?;
-                if key != "symbolGroups" && key != "paths" {
+                if super::tools::KINDS.iter().any(|(_, kind)| key == kind) {
                     super::tools::validate(key, row).map_err(|e| format!("{key}[{i}] {e}"))?
                 }
                 c.execute(
@@ -460,7 +461,9 @@ pub fn apply_changes(
                 if !v.is_object() || LISTS.contains(&kind) && v["id"] != key {
                     return Err("无效记录".into());
                 }
-                if kind == "reminders" {
+                if kind == "launchProjects" {
+                    super::launcher::validate(v)?;
+                } else if kind == "reminders" {
                     super::tools::validate(kind, v)?
                 }
                 let pos = change["pos"].as_i64().unwrap_or(0);
@@ -818,7 +821,11 @@ fn export_preserves_latest() -> Result<()> {
     let root = tempfile::tempdir()?;
     fs::write(
         root.path().join(OLD),
-        json!({"version":1,"todos":[],"bookmarks":[],"prompts":[],"settings":{}}).to_string(),
+        json!({"version":1,"todos":[],"bookmarks":[],"prompts":[],"settings":{},
+            "launchProjects":[
+                {"id":"a","name":"服务甲","directory":"D:/demo","command":"npm run dev","ports":[3000]},
+                {"id":"b","name":"服务乙","directory":"D:/demo2","command":"npm start","ports":[3100,3101]}
+            ]}).to_string(),
     )?;
     let db = Db::open(root.path())?;
     super::tools::call(
@@ -831,6 +838,8 @@ fn export_preserves_latest() -> Result<()> {
     let dest = backup(&db, root.path())?;
     let data: V = serde_json::from_slice(&fs::read(dest.join(OLD))?)?;
     assert_eq!(data["todos"][0]["title"], "latest");
+    assert_eq!(data["launchProjects"][0]["name"], "服务甲");
+    assert_eq!(data["launchProjects"][1]["ports"], json!([3100, 3101]));
     Db::activate(root.path(), &dest)?;
     assert_eq!(read(&db.sql)?, read(&Db::open(root.path())?.sql)?);
     Ok(())

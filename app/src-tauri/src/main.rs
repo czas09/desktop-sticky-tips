@@ -94,7 +94,6 @@ fn main() {
             show_window,
             open_bookmark,
             paths::reveal_path,
-            launcher::list_projects,
             launcher::launch_project,
             desktop::configure_window,
             desktop::current_hotkey,

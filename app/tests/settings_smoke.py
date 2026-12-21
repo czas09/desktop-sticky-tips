@@ -14,7 +14,6 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd, payload) => {
     calls.push(cmd)
     switch (cmd) {
-      case 'list_projects': return []
       case 'load_data': return snapshot('C:\\Demo')
       case 'data_sequence': return 0
       case 'configure_window':

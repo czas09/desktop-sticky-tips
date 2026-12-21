@@ -210,12 +210,19 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
 .reminder-pane .month-day,.reminder-pane .month-end { width:auto; height:34px }
 .reminder-pane .month-picker .is-on,.reminder-pane .day-picker .is-on { color:#26200c; background:var(--fill); border-color:var(--fill) }
 .preview-time { flex:1; font-size:12px; text-align:center; color:var(--accent-primary) }
-.ports div { flex-wrap:wrap; margin-top:9px }
+.ports div { flex-wrap:wrap; margin-top:9px; max-height:15dvh; overflow:auto }
 .ports span { flex:1; text-align:center; background:#fff7d6a1; border-radius:6px; font:600 14px/30px Consolas,monospace; overflow-wrap:anywhere }
 .ports .live { color:#ffe34f; background:#38260b }
-.launch-list .launch-item { gap:0 }
-.launch-list .launch-card { padding:12px }
-.launch-list .launch-status { padding:0 12px 10px }
+.launch-heading { display:flex; align-items:center; justify-content:space-between }
+.launch-list .launch-item { grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:0; padding-right:6px }
+.launch-list .launch-card { padding:12px; min-width:0 }
+.launch-list .launch-name { overflow-wrap:anywhere }
+.launch-list .launch-icon { display:grid; place-items:center; background:var(--soft); color:var(--accent-primary) }
+.launch-list .launch-status { grid-column:1 / -1; padding:0 12px 10px }
+.launch-editor { padding:0; border:none; background:none; width:min(92%,360px); max-height:94dvh }
+.launch-editor::backdrop { background:var(--overlay-scrim) }
+.sticky-widget .launch-editor .drawer { width:100%; max-height:94dvh }
+.launch-editor .secondary-btn { justify-self:start }
 .full-window .git { padding:0 14px 12px; gap:9px }
 .git .summary,.git-history { background:var(--paper-card); border:1px solid var(--border-subtle); border-radius:10px }
 .git .summary { padding:5px }

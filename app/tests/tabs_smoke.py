@@ -14,6 +14,7 @@ const hash = 'a'.repeat(40)
 const settings = {globalHotkey:'Alt+Space',opacity:1,theme:'dark',alwaysOnTop:false,
                   autoHideAfterCopy:false,dockEdgeHide:false}
 const data = {version:1, settings, prompts:[], bookmarks:[], todos:[],
+  launchProjects:[{name:'项目甲',id:'alpha',directory:root,command:'npm run dev',ports:[1234,1235]}],
   git:{current:root, paths:[root], syncMinutes:0},
   symbolGroups:[{id:'custom',title:'标点',entries:[{value:'※',label:'已有内容'}]}]}
 window.requests = []
@@ -22,13 +23,12 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd, args) => {
     requests.push(cmd)
     switch(cmd) {
-      case 'load_data': return {data:structuredClone(data),dataDir:root,uid:'test',seq:0,versions:{}}
+      case 'load_data': return {data:structuredClone(data),dataDir:root,uid:'test',seq:0,versions:{launchProjects:{alpha:1}}}
       case 'configure_window': return settings.globalHotkey
       case 'apply_changes': return 1
       case 'data_sequence': return 1
-      case 'list_projects': return [{name:'项目甲',id:'alpha',directory:root,command:'demo',
-        url:'http://localhost:1234',icon:'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='}]
       case 'launch_project':
+        window.lastLaunch = args
         if(requests.filter(v=>v===cmd).length===1) throw '端口占用'
         return {started:true,url:'http://localhost:1234'}
       case 'git_read':
@@ -61,11 +61,13 @@ def desktop(page):
     expect(page.get_by_role('heading', name='标点', exact=True)).to_have_count(1)
     expect(button(page, '复制 已有内容')).to_be_visible()
     tab(page, '启动')
-    project = page.get_by_role('button', name=re.compile('项目甲'))
+    project = button(page, '启动并打开 项目甲')
     project.click()
     expect(page.get_by_text('端口占用', exact=False).first).to_be_visible()
     project.click()
     page.wait_for_function("requests.filter(v=>v==='launch_project').length===2")
+    assert page.evaluate('lastLaunch') == {'uid':'test', 'id':'alpha', 'revision':1}
+    expect(page.get_by_text('本次已打开 1 / 1')).to_be_visible()
     tab(page, 'Git')
     page.get_by_text('验收提交', exact=True).first.click()
     expect(page.get_by_role('dialog')).to_have_count(0)
@@ -75,6 +77,40 @@ def desktop(page):
     expect(page.get_by_text('验收提交', exact=True).first).to_be_visible()
     expect(page.locator('.git-history button.row').first).to_be_focused()
     assert not page.evaluate("requests.includes('git_sync_main')")
+
+
+def launch_editor(page):
+    tab(page, '启动')
+    page.set_viewport_size({'width': 360, 'height': 380})
+    button(page, '新建项目').click()
+    dialog = page.get_by_role('dialog', name='新建项目')
+    expect(dialog.get_by_label('项目名称')).to_be_focused()
+    dialog.get_by_label('项目名称').fill('测试服务')
+    dialog.get_by_label('项目目录').fill(r'D:\项目 目录')
+    dialog.get_by_label('启动命令').fill('npm run dev')
+    dialog.get_by_label('本地端口').fill('0')
+    button(dialog, '保存').click()
+    expect(dialog.get_by_role('alert')).to_be_visible()
+    dialog.get_by_label('本地端口').fill('5173，5174')
+    button(dialog, '保存').click()
+    expect(button(page, '启动并打开 测试服务')).to_be_disabled()
+    page.reload()
+    tab(page, '启动')
+    button(page, '编辑 测试服务').click()
+    form = page.get_by_role('dialog', name='编辑项目')
+    expect(form.get_by_label('本地端口')).to_have_value('5173, 5174')
+    form.get_by_label('项目名称').fill('草稿')
+    page.keyboard.press('Escape')
+    expect(button(page, '编辑 测试服务')).to_be_focused()
+    button(page, '编辑 测试服务').click()
+    form.get_by_label('项目名称').fill('改名')
+    button(form, '保存').click()
+    button(page, '删除 改名').click()
+    expect(page.get_by_text('暂无项目', exact=False)).to_be_visible()
+    button(page, '撤销').click()
+    page.reload()
+    tab(page, '启动')
+    expect(button(page, '编辑 改名')).to_be_visible()
 
 
 def tab_highlight(page, theme):
@@ -394,7 +430,7 @@ if __name__ == '__main__':
     with sync_playwright() as api:
         browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
         print(browser.version)
-        for test in (desktop, layout, symbols, library, reminder_short_month, bookmark_privacy):
+        for test in (desktop, launch_editor, layout, symbols, library, reminder_short_month, bookmark_privacy):
             ctx = browser.new_context(viewport={'width': 380, 'height': 740})
             page = ctx.new_page()
             page.set_default_timeout(4000)

@@ -16,6 +16,11 @@ fn valid_symbol_groups(value: &Value) -> bool {
 }
 
 pub fn validate(data: &Value) -> Result<(), String> {
+    if let Some(projects) = data.get("launchProjects") {
+        for project in projects.as_array().ok_or("启动项目列表无效")? {
+            super::launcher::validate(project)?;
+        }
+    }
     if data.get("version").and_then(Value::as_u64) == Some(1)
         && ["todos", "prompts", "bookmarks"]
             .iter()
