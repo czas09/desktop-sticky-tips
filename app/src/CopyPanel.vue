@@ -160,7 +160,7 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
                   <img v-if="item.faviconUrl?.startsWith('data:image/') && !failedIcons.has(item.faviconUrl)" :src="item.faviconUrl" alt="" @error="failedIcons.add(item.faviconUrl!)">
                   <template v-else>{{item.iconText || item.title.slice(0,2).toUpperCase()}}</template>
                 </span>
-                <span class="entry-name">
+                <span class="entry-name" :class="{ 'prompt-preview': kind==='prompt' }">
                   <Pin v-if="item.pinned" :size="12" class="pin-mark" aria-label="置顶"/> {{item.title}}
                   <small v-if="'url' in item">{{item.url}}</small>
                   <small v-else-if="isPath" class="local-path">{{item.content}}</small>
@@ -183,7 +183,7 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
                 </button>
               </div>
               <template v-else-if="!isPath">
-                <button class="snippet-body" @click="copy(item,$event.shiftKey)" title="点击复制原文">
+                <button class="snippet-body prompt-preview" @click="copy(item,$event.shiftKey)" title="点击复制原文">
                   <template v-for="(part,i) in item.content.split(/(\{\{[^{}\n]+\}\})/)" :key="i"><mark v-if="i%2">{{selected===item.id && fields[part.slice(2,-2).trim()] || part}}</mark><template v-else>{{part}}</template></template>
                 </button>
                 <form v-if="selected===item.id" class="inline-fill" @submit.prevent="emit('copy',item,fillVariables(item.content,fields))">

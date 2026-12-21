@@ -172,6 +172,7 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
 .entry-head { gap:2px; color:var(--sub); font-size:13px }
 .entry-head .drag-handle { display:grid; place-items:center; cursor:grab }
 .library .entry-head .copy-card-main { padding:3px 5px; text-align:left; min-height:33px; color:var(--ink) }
+.library .prompt-preview { margin:0; color:inherit; overflow:clip }
 .entry-name { font-size:14px; font-weight:600; min-width:0; overflow-wrap:anywhere }
 .entry-name small { display:block; color:var(--sub); font-weight:400; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:3px }
 .entry-name .local-path { direction:rtl; text-align:left; font-family:var(--font-mono) }
@@ -179,7 +180,12 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
 .entry-head .entry-copy,.entry-head .fill-btn { min-height:28px; padding:0 5px; gap:3px; font-size:12px; white-space:nowrap }
 .library .entry-head .fill-btn { background:var(--well) }
 .entry-head button:hover,.category h2 button:hover,.commands button:enabled:hover,.library .snippet-body:hover { background:var(--surface-pill); color:var(--accent-primary) }
-.library .snippet-body { font:13px/1.7 "Segoe UI","Microsoft YaHei UI",sans-serif; text-align:left; color:var(--sub); overflow-wrap:anywhere; white-space:pre-wrap; padding:0 6px 5px }
+.library .snippet-body {
+  font:13px/1.7 "Segoe UI","Microsoft YaHei UI",sans-serif; text-align:left; color:var(--sub);
+  overflow-wrap:anywhere; white-space:pre-wrap; padding:0 6px; margin-bottom:5px; -webkit-line-clamp:4;
+}
+/* 填变量时允许核对模板末尾的替换结果，浏览列表时只滚动列表。 */
+.library .snippet-body:has(+ .inline-fill) { -webkit-line-clamp:unset; max-height:6lh; overflow-y:auto }
 .library .usage { padding-inline:6px }
 .bookmark-note { padding:0 6px 4px; color:var(--sub); overflow-wrap:anywhere; white-space:pre-wrap }
 .inline-fill { display:grid; gap:10px; padding:10px 5px 5px; border-top:1px solid var(--border-subtle) }
@@ -231,6 +237,7 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
 .git-history .badge.current { background:var(--soft); color:var(--accent-primary) }
 .git > .bar strong { color:var(--accent-primary) }
 @media (height<=600px) {
+  .library .snippet-body { -webkit-line-clamp:2 }
   .paper { padding:8px 14px }
   .paper strong { font-size:24px }
   .ring { width:44px; height:44px }

@@ -268,6 +268,35 @@ def symbols(page):
     expect(recent.first).to_have_text('《》')
 
 
+def prompt_preview(page):
+    tab(page, '提示词')
+    button(page, '新建').click()
+    editor = page.get_by_role('dialog')
+    title = '提示词长标题' * 12
+    text = '保留换行和缩进\n\n' + '  多行内容\n' * 20 + '末尾{{结论}}'
+    editor.get_by_label('标题', exact=True).fill(title)
+    editor.get_by_label('正文', exact=True).fill(text)
+    button(editor, '保存').click()
+    card = page.locator('.copy-card').filter(has_text=title)
+    preview = card.locator('.snippet-body')
+    lines = 'e => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight))'
+    for width, height, limit in [(360, 380, 2), (380, 800, 4)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        assert card.locator('.entry-name').evaluate(lines) == 2
+        assert preview.evaluate(lines) == limit
+    preview.click()
+    assert clipboard(page) == text
+    preview.click(modifiers=['Shift'])
+    card.get_by_label('结论').fill('通过')
+    preview.evaluate('e => e.scrollTop = e.scrollHeight')
+    expect(preview.locator('mark')).to_be_in_viewport()
+    button(card, '复制填写结果').click()
+    assert clipboard(page) == text.replace('{{结论}}', '通过')
+    button(card, '填变量').click()
+    assert preview.evaluate(lines) == 4
+    assert preview.evaluate('e => e.scrollTop') == 0
+
+
 def library(page):
     editor = page.get_by_role('dialog')
     tab(page, '提示词')
@@ -430,7 +459,7 @@ if __name__ == '__main__':
     with sync_playwright() as api:
         browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
         print(browser.version)
-        for test in (desktop, launch_editor, layout, symbols, library, reminder_short_month, bookmark_privacy):
+        for test in (desktop, launch_editor, layout, symbols, prompt_preview, library, reminder_short_month, bookmark_privacy):
             ctx = browser.new_context(viewport={'width': 380, 'height': 740})
             page = ctx.new_page()
             page.set_default_timeout(4000)
