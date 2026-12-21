@@ -93,7 +93,34 @@ impl File {
         };
         Ok((format!("{version}:{s}"), t))
     }
-    fn read(&self, keys: &Keys) -> Result<Batch> {
+    // 枚举和读取之间，活跃的 rollout 可能又写入了一批事件。只发布同一
+    // 指纹下完整读完的记录，重试时重新解析，不把上一次的候选混入新快照。
+    fn read(&mut self, keys: &Keys) -> Result<Batch> {
+        let mut delays = [25, 75].into_iter();
+        loop {
+            let result = self.parse(keys);
+            let (stamp, _) = self.fingerprint()?;
+            let changed = stamp != self.stamp;
+            let partial = result.as_ref().is_err_and(|e| {
+                e.downcast_ref::<serde_json::Error>()
+                    .is_some_and(|e| e.is_eof())
+            });
+            if !changed && !partial {
+                return result;
+            }
+            let Some(delay) = delays.next().filter(|_| self.channel == Channel::Codex) else {
+                return if changed {
+                    Err("读取过程中发生变更".into())
+                } else {
+                    result
+                };
+            };
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            (self.stamp, self.modified) = self.fingerprint()?;
+        }
+    }
+
+    fn parse(&self, keys: &Keys) -> Result<Batch> {
         let mut batch = Batch {
             session: self.session.clone(),
             channel: self.channel,
@@ -121,9 +148,6 @@ impl File {
         }
         if batch.invalid > 0 && batch.calls.is_empty() {
             return Err("没有可用的记录".into());
-        }
-        if self.fingerprint()?.0 != self.stamp {
-            return Err("读取过程中发生变更".into());
         }
         Ok(batch)
     }
@@ -346,7 +370,7 @@ impl Index {
         self.status.total = queue.len();
         emit(self, false);
         let mut last = Instant::now();
-        for (rank, f) in queue {
+        for (rank, mut f) in queue {
             if !active() {
                 return Ok(());
             }

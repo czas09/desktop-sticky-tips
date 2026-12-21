@@ -273,7 +273,11 @@ fn local_check() {
     let (mut i, _) = setup(tmp.path());
     let _ = i.report();
     println!("warm {:?}", start.elapsed());
-    println!("changed {}", scan(&mut i, &r, false).status.total);
+    let updated = scan(&mut i, &r, false);
+    println!(
+        "changed {} failed {:?} issues {} pending {}",
+        updated.status.total, updated.status.failed, updated.status.invalid, updated.status.pending
+    );
 }
 #[test]
 #[ignore = "1500 文件性能验收"]
@@ -424,4 +428,32 @@ fn segmented_history_and_out_of_order_checks() {
             + &count(5, 12),
     );
     assert_eq!(delayed.calls.len(), 3);
+}
+
+#[test]
+fn codex_append_after_discovery_uses_the_matching_stamp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut index, roots) = setup(tmp.path());
+    let path = roots.codex.join("sessions/rollout-live.jsonl");
+    let first = meta("a") + &turn("t") + &response("first", 1, 1, 1);
+    fs::write(&path, &first).unwrap();
+    scan(&mut index, &roots, false);
+    let second = first + &response("second", 1, 2, 2);
+    fs::write(&path, &second).unwrap();
+    index
+        .scan(
+            &roots,
+            false,
+            || true,
+            |_, published| {
+                if !published {
+                    // 模拟枚举完成、解析开始前，活跃会话又写入一条记录。
+                    fs::write(&path, second.clone() + &response("third", 1, 3, 3)).unwrap();
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(index.status.failed[0], 0);
+    assert_eq!(index.report().sessions.values().next().unwrap().len(), 3);
+    assert_eq!(scan(&mut index, &roots, false).status.total, 0);
 }
