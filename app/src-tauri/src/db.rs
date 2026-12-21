@@ -238,7 +238,12 @@ fn build(dir: &Path, copy: Option<&Connection>) -> Result<()> {
     Ok(())
 }
 impl Db {
-    pub fn open(root: &Path, target: Option<&Path>) -> Result<Self> {
+    pub fn open(root: &Path) -> Result<Self> {
+        Self::connect(root, None)
+    }
+
+    // 指定目标时只打开候选库，切换和备份恢复统一由 activate 完成绑定。
+    fn connect(root: &Path, target: Option<&Path>) -> Result<Self> {
         let p = profile(root)?;
         let active: Option<(String, String)> = p
             .query_row("SELECT dir,uid FROM active", [], |r| {
@@ -269,7 +274,7 @@ impl Db {
                 return Err("活动数据库缺失，禁止自动重建，请恢复备份".into());
             }
             let old = if target.is_some() {
-                Some(Self::open(root, None)?)
+                Some(Self::open(root)?)
             } else {
                 None
             };
@@ -278,43 +283,89 @@ impl Db {
         let sql = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         check(&sql)?;
         let uid: String = sql.query_row("SELECT uid FROM store_meta", [], |r| r.get(0))?;
-        if let Some((_, expected)) = expected {
-            if expected != &uid {
-                return Err("数据库标识不匹配".into());
-            }
-        } else {
-            verify(&sql)?;
-            let data = read(&sql)?;
-            if !data.is_null() {
-                super::storage::validate(&data)?
-            }
-            if target.is_some() && data.is_null() {
-                return Err("目标库未初始化，已保留原库".into());
-            }
-            if !data.is_null() {
-                for row in data["reminders"].as_array().ok_or("提醒列表无效")? {
-                    super::tools::validate("reminders", row)?
-                }
-            }
-            bind(&p, root, &dir, &uid)?;
-        }
-        Ok(Self {
+        let db = Self {
             sql,
             profile: p,
             uid,
             dir,
-        })
+        };
+        if let Some((_, expected)) = expected {
+            if expected != &db.uid {
+                return Err("数据库标识不匹配".into());
+            }
+        } else if target.is_none() {
+            db.preflight()?;
+            bind(&db.profile, root, &db.dir, &db.uid)?;
+        }
+        Ok(db)
     }
+
+    fn preflight(&self) -> Result<V> {
+        verify(&self.sql)?;
+        // integrity_check 不校验应用所需的表、列和初始记录。
+        for query in [
+            "SELECT seq,client,kind,id,action,at,revision FROM change_log",
+            "SELECT client,key,digest,result FROM request_results",
+            "SELECT kind,id,pos,revision,body,removed FROM trash",
+        ] {
+            self.sql.prepare(query)?;
+        }
+        let snapshot = self.snapshot()?;
+        let data = &snapshot["data"];
+        if !data.is_null() {
+            super::storage::validate(data)?;
+            for (_, kind) in super::tools::KINDS {
+                for row in data[kind].as_array().ok_or("记录列表无效")? {
+                    super::tools::validate(kind, row)?;
+                }
+            }
+        }
+        Ok(snapshot)
+    }
+
+    fn activate(root: &Path, directory: &Path) -> Result<(V, Vec<crate::reminder::Reminder>)> {
+        let db = Self::connect(root, Some(directory))?;
+        let snapshot = db.preflight()?;
+        if snapshot["data"].is_null() {
+            return Err("目标库未初始化，已保留原库".into());
+        }
+        let reminders = serde_json::from_value(snapshot["data"]["reminders"].clone())?;
+        // 最后一个可能失败的步骤。活动目录、恢复指针和授权在同一事务内更新。
+        bind(&db.profile, root, &db.dir, &db.uid)?;
+        Ok((snapshot, reminders))
+    }
+
     pub fn snapshot(&self) -> Result<V> {
         let mut data = read(&self.sql)?;
-        if !data.is_null()
-            && self
-                .sql
+        let missing_symbols: bool =
+            self.sql
                 .query_row("SELECT missing_symbols FROM migration_log", [], |r| {
-                    r.get::<_, bool>(0)
-                })?
-        {
-            data.as_object_mut().unwrap().remove("symbolGroups");
+                    r.get(0)
+                })?;
+        if !data.is_null() {
+            if missing_symbols {
+                data.as_object_mut().unwrap().remove("symbolGroups");
+            }
+            let settings = data["settings"].as_object_mut().ok_or("窗口设置无效")?;
+            for (key, default) in [
+                ("theme", json!("dark")),
+                ("globalHotkey", json!("Alt+Space")),
+                ("alwaysOnTop", json!(true)),
+                ("dockEdgeHide", json!(true)),
+                ("autoHideAfterCopy", json!(false)),
+                ("opacity", json!(1)),
+            ] {
+                let value = settings.entry(key).or_insert_with(|| default.clone());
+                if std::mem::discriminant(value) != std::mem::discriminant(&default) {
+                    return Err(format!("窗口设置 {key} 类型无效").into());
+                }
+            }
+            if !matches!(
+                settings["theme"].as_str(),
+                Some("dark" | "light" | "system")
+            ) {
+                return Err("窗口主题无效".into());
+            }
         }
         let mut versions = json!({});
         let mut q = self.sql.prepare("SELECT kind,id,revision FROM records")?;
@@ -332,7 +383,7 @@ pub fn run<T>(app: &AppHandle, f: impl FnOnce(&Db) -> Result<T>) -> std::result:
     let store = app.state::<Store>();
     let _guard = store.0.lock().map_err(|_| "数据库锁异常")?;
     let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    Db::open(&root, None)
+    Db::open(&root)
         .and_then(|db| f(&db))
         .map_err(|e| e.to_string())
 }
@@ -360,6 +411,11 @@ pub fn load_data(app: AppHandle) -> std::result::Result<V, String> {
         db.snapshot()
     })
 }
+fn activate_directory(app: &AppHandle, root: &Path, directory: &Path) -> Result<V> {
+    let (snapshot, items) = Db::activate(root, directory)?;
+    app.state::<crate::reminder::Reminders>().reset(items);
+    Ok(snapshot)
+}
 #[tauri::command]
 pub fn change_data_directory(
     app: AppHandle,
@@ -370,9 +426,7 @@ pub fn change_data_directory(
         if uid != db.uid {
             return Err("目录已变化".into());
         }
-        let new = Db::open(&app.path().app_local_data_dir()?, Some(&directory))?;
-        refresh(&app, &new)?;
-        new.snapshot()
+        activate_directory(&app, &app.path().app_local_data_dir()?, &directory)
     })
 }
 #[tauri::command]
@@ -462,25 +516,108 @@ mod tests {
         let data = legacy();
         fs::write(root.join(OLD), data.to_string())?;
         build(root, None)?; // 模拟改名成功但尚未绑定
-        let db = Db::open(root, None)?;
+        let db = Db::open(root)?;
         let after = read(&db.sql)?;
         for k in ["settings", "paths"] {
             assert_eq!(after[k], data[k])
         }
         assert_eq!(fs::read_to_string(root.join(OLD))?, data.to_string());
         let dest = tempfile::tempdir()?;
-        let switched = Db::open(root, Some(dest.path()))?;
-        assert_ne!(db.uid, switched.uid);
-        assert_eq!(read(&switched.sql)?, after);
-        drop(switched);
+        let (snapshot, _) = Db::activate(root, dest.path())?;
+        assert_ne!(db.uid, snapshot["uid"]);
+        assert_eq!(snapshot["data"]["settings"]["globalHotkey"], "Alt+Space");
+        assert_eq!(read(&Db::open(root)?.sql)?, after);
         drop(db);
         fs::rename(root.join("profile.sqlite3"), root.join("profile.old"))?;
-        assert_eq!(Db::open(root, None)?.dir, dest.path());
+        assert_eq!(Db::open(root)?.dir, dest.path());
         fs::rename(dest.path().join(FILE), dest.path().join("offline"))?;
-        assert!(Db::open(root, None).is_err());
+        assert!(Db::open(root).is_err());
         assert!(!dest.path().join(FILE).exists());
         Ok(())
     }
+    #[test]
+    fn failed_switch_preserves_active_db_recovery_and_grants() -> Result<()> {
+        let original = tempfile::tempdir()?;
+        let root = original.path();
+        fs::write(root.join(OLD), legacy().to_string())?;
+        let db = Db::open(root)?;
+        db.profile
+            .execute("INSERT INTO service VALUES(?,1)", [&db.uid])?;
+        db.profile
+            .execute("INSERT INTO clients VALUES(?,'agent','{}')", [&db.uid])?;
+        for damage in [
+            "DROP TABLE migration_log",
+            "DELETE FROM migration_log",
+            "DROP TABLE trash",
+            "UPDATE records SET body='{}' WHERE kind='paths'",
+            r#"UPDATE records SET body='{"theme":false}' WHERE kind='settings'"#,
+        ] {
+            let dest = backup(&db, root)?;
+            Connection::open(dest.join(FILE))?.execute_batch(damage)?;
+            assert!(Db::activate(root, &dest).is_err(), "{damage}");
+            let reopened = Db::open(root)?;
+            assert_eq!(reopened.uid, db.uid);
+            assert_eq!(reopened.dir, root);
+            assert_eq!(reopened.snapshot()?, db.snapshot()?);
+            let recovery = Connection::open(root.join("binding.sqlite3"))?;
+            assert_eq!(
+                recovery.query_row("SELECT uid FROM active", [], |r| r.get::<_, String>(0))?,
+                db.uid
+            );
+            assert_eq!(
+                reopened.profile.query_row(
+                    "SELECT enabled FROM service JOIN clients USING(uid)",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                1
+            );
+        }
+        call(
+            &db,
+            "agent",
+            &json!({"todo":2}),
+            "tips_create",
+            json!({"module":"todo","requestId":"after","data":{"title":"still writable"}}),
+        )?;
+        let dest = tempfile::tempdir()?;
+        // 让绑定事务的最后一步失败，之前写入的目录和授权状态也必须一起回滚。
+        db.profile.execute_batch(
+            "CREATE TRIGGER fail_reset BEFORE DELETE ON clients
+            BEGIN SELECT RAISE(ABORT,'reset failed'); END;",
+        )?;
+        assert!(Db::activate(root, dest.path()).is_err());
+        assert_eq!(Db::open(root)?.uid, db.uid);
+        assert_eq!(
+            db.profile.query_row(
+                "SELECT enabled FROM service JOIN clients USING(uid)",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
+        let recovery = Connection::open(root.join("binding.sqlite3"))?;
+        assert_eq!(
+            recovery.query_row("SELECT uid FROM active", [], |r| r.get::<_, String>(0))?,
+            db.uid
+        );
+        db.profile.execute_batch("DROP TRIGGER fail_reset")?;
+        let (snapshot, _) = Db::activate(root, dest.path())?;
+        assert_eq!(snapshot["data"]["todos"][0]["title"], "still writable");
+        assert_eq!(Db::open(root)?.dir, dest.path());
+        assert_eq!(
+            db.profile
+                .query_row("SELECT enabled FROM service", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        assert_eq!(
+            db.profile
+                .query_row("SELECT count(*) FROM clients", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        Ok(())
+    }
+
     #[test]
     fn bad_import_never_replaces_data() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -488,7 +625,7 @@ mod tests {
         let mut data = legacy();
         data["todos"] = json!([{"id":"x"},{"id":"x"}]);
         fs::write(root.join(OLD), data.to_string())?;
-        assert!(Db::open(root, None).is_err());
+        assert!(Db::open(root).is_err());
         assert!(!root.join(FILE).exists());
         assert_eq!(fs::read_to_string(root.join(OLD))?, data.to_string());
         Ok(())
@@ -498,7 +635,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         fs::write(root.join(OLD), legacy().to_string())?;
-        let db = Db::open(root, None)?;
+        let db = Db::open(root)?;
         let p = json!({"todo":3,"path":3});
         let exec = |name, a| call(&db, "a", &p, name, a);
         let create = json!({"module":"todo","requestId":"x","data":{"title":"task"}});
@@ -522,7 +659,7 @@ mod tests {
     #[test]
     fn module_validation() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path(), None)?;
+        let db = Db::open(dir.path())?;
         for (m, data) in [
             ("prompt", json!({"title":"模板","content":"测试"})),
             (
@@ -593,7 +730,7 @@ pub fn recover_data(app: AppHandle, directory: PathBuf) -> std::result::Result<(
     if !directory.join(FILE).is_file() {
         return Err("请选择包含 sticky-tips.sqlite3 的备份目录".into());
     }
-    Db::open(&root, Some(&directory))
+    activate_directory(&app, &root, &directory)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -632,7 +769,7 @@ fn export_preserves_latest() -> Result<()> {
         root.path().join(OLD),
         json!({"version":1,"todos":[],"bookmarks":[],"prompts":[],"settings":{}}).to_string(),
     )?;
-    let db = Db::open(root.path(), None)?;
+    let db = Db::open(root.path())?;
     super::tools::call(
         &db,
         "test",
@@ -643,8 +780,8 @@ fn export_preserves_latest() -> Result<()> {
     let dest = backup(&db, root.path())?;
     let data: V = serde_json::from_slice(&fs::read(dest.join(OLD))?)?;
     assert_eq!(data["todos"][0]["title"], "latest");
-    let copy = Db::open(root.path(), Some(&dest))?;
-    assert_eq!(read(&db.sql)?, read(&copy.sql)?);
+    Db::activate(root.path(), &dest)?;
+    assert_eq!(read(&db.sql)?, read(&Db::open(root.path())?.sql)?);
     Ok(())
 }
 
@@ -668,7 +805,7 @@ pub fn data_sequence(app: AppHandle) -> std::result::Result<i64, String> {
 #[test]
 fn full_disk_rolls_back() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let db = Db::open(root.path(), None)?;
+    let db = Db::open(root.path())?;
     db.sql.execute_batch("PRAGMA max_page_count=1;")?;
     let result = super::tools::call(
         &db,

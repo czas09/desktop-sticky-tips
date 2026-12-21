@@ -41,6 +41,15 @@ pub struct Reminders {
     inner: Mutex<ReminderState>,
 }
 
+impl Reminders {
+    pub fn reset(&self, items: Vec<Reminder>) {
+        *lock(&self.inner) = ReminderState {
+            items,
+            snoozes: Vec::new(),
+        };
+    }
+}
+
 #[derive(Default)]
 struct ReminderState {
     items: Vec<Reminder>,
