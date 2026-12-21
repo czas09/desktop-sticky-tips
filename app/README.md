@@ -23,7 +23,7 @@
 
 ## 数据
 
-桌面版将条目和设置保存在本地 `sticky-tips.sqlite3`，首次使用会载入可编辑的示例。在「设置 → 数据」中可以导出备份或选择数据目录。切换前会提示目标目录的数据情况以及 MCP 授权重置。空目录会复制当前库，已有数据库会加载目标库，旧版 JSON 数据会迁移后加载。托盘「退出」会等待保存完成。若开机时自定义目录尚未挂载，可在目录可用后点击「重试」。
+桌面版将条目和设置保存在本地 `sticky-tips.sqlite3`，首次使用会载入可编辑的示例。在「设置 → 数据」中可以导出备份或选择数据目录。切换前会提示目标目录的数据情况以及 MCP 授权重置。空目录会复制当前库，已有数据库会加载目标库，旧版 JSON 数据会迁移后加载。托盘「退出」会等待保存完成。部署更新也会请求保存退出，有编辑框或未提交的草稿时会暂停，保存失败或退出超时不会替换程序。首次从不支持更新请求的版本升级，请先从托盘退出。若开机时自定义目录尚未挂载，可在目录可用后点击「重试」。
 
 ## 构建和复测
 
@@ -38,6 +38,8 @@ npm run desktop -- build --no-bundle
 可执行文件位于 `src-tauri/target/release/desktop-sticky-tips.exe`。执行 `npm run desktop -- build --bundles nsis` 可生成 Windows x64 安装包，产物位于 `src-tauri/target/release/bundle/nsis/`。
 
 运行 `npm run dev` 后，用安装了 Playwright 的 Python 环境执行 `python tests/ui_smoke.py`、`python tests/tabs_smoke.py` 和 `python tests/settings_smoke.py`。脚本使用隔离的 Edge 页面验证单栏布局、主题、操作区域、剪贴板、变量填写、分类持久化和设置。基础界面用例也可以用 Node 执行 `node tests/ui_smoke.mjs`（需要 `npm install --no-save playwright-core`）。运行 Rust 检查前执行 `npm run build`，然后在 `src-tauri` 执行 `cargo test --release --locked --features custom-protocol`。
+
+在仓库根目录运行 `pwsh -NoProfile -File .\app\tests\deploy_smoke.ps1` 验证部署流程。测试使用模拟进程与临时文件，不替换已安装的程序。
 
 ## 验证记录
 

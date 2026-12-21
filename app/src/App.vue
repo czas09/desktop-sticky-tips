@@ -89,7 +89,10 @@ async function flush() {
   await writeQueue
   if (ready.value && saveError.value) await enqueueSave()
 }
-async function quit() {
+function editingDraft() {
+  return !!(editor.value || settings.value || document.querySelector('.overlay, .inline-edit, dialog[open], .tasks .input-row input:not(:placeholder-shown), .inline-fill textarea'))
+}
+async function quit(updating: boolean) {
   if (quitting) return
   if (busySettings.value) {
     await showWindow()
@@ -98,7 +101,19 @@ async function quit() {
   }
   quitting = true
   try {
+    await nextTick()
     await flush()
+    // 保存期间可能有后续编辑入队，只有最新一轮写入结束才允许退出。
+    for (;;) {
+      const pending = writeQueue
+      await pending
+      if (pending === writeQueue) break
+    }
+    if (updating && (!ready.value || busySettings.value || editingDraft())) {
+      await showWindow()
+      showToast('更新已暂停，请完成编辑后重试')
+      return
+    }
     if (saveError.value) {
       await showWindow()
       showToast('数据尚未保存，请检查数据目录后重试')
@@ -162,7 +177,7 @@ onMounted(() => {
   window.addEventListener('keydown', panelShortcut)
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
-  void onQuit(() => { void quit() }).then(unlisten => { quitListener = unlisten })
+  void onQuit(updating => { void quit(updating) }).then(unlisten => { quitListener = unlisten })
   void initialize()
 })
 function flushWhenHidden() { if (document.hidden) void flush() }

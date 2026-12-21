@@ -8,7 +8,7 @@ if (!(Test-Path -LiteralPath $installed -PathType Leaf)) {
 }
 
 function Start-StickyTips {
-    $process = Start-Process -FilePath $installed -PassThru
+    $process = Start-Process -FilePath $installed -WorkingDirectory (Split-Path $installed) -PassThru
     if ($process.WaitForExit(3000)) {
         throw "启动后进程提前退出，退出码 $($process.ExitCode)"
     }
@@ -45,26 +45,40 @@ $profileDb = Join-Path $env:LOCALAPPDATA 'com.desktopstickytips.widget/profile.s
 $hadSqlite = Test-Path -LiteralPath $profileDb
 $bridgeBackup = "$backup.mcp"
 $replaceBridge = !(Test-Path -LiteralPath $bridge) -or (Get-FileHash -LiteralPath $bridge).Hash -ne $bridgeHash
-if ($replaceBridge -and (Test-Path -LiteralPath $bridge)) {
-    [IO.File]::Copy($bridge, $bridgeBackup)
-    # 原子换名保留已连接的进程，下次调用由客户端重启桥接。
-    Move-Item -LiteralPath $bridge -Destination "$backup.running"
-}
-try {
-    if ($replaceBridge) { [IO.File]::Copy($bridgeSource, $bridge) }
-    if ((Get-FileHash -LiteralPath $bridge).Hash -ne $bridgeHash) { throw 'MCP 校验失败' }
-} catch {
-    if (Test-Path -LiteralPath $bridgeBackup) { [IO.File]::Copy($bridgeBackup, $bridge, $true) }
-    throw
-}
+if ($instances.Count -gt 1) { throw '存在多个运行实例，未替换程序。' }
 [IO.File]::Copy($installed, $backup)
 Write-Host "原程序已备份至 $backup"
+if ($replaceBridge -and (Test-Path -LiteralPath $bridge)) {
+    [IO.File]::Copy($bridge, $bridgeBackup)
+}
+
+# 单实例插件把参数转发给指定 PID。退出动作仍由前端完成保存后发起。
+# 旧版不认识该请求时必须先从托盘退出，不能强制停止或提前更换桥接程序。
 foreach ($instance in $instances) {
-    Stop-Process -InputObject $instance -Force
-    if (!$instance.WaitForExit(10000)) { throw '原进程未退出，未替换程序。' }
+    if ($instance.HasExited) { continue }
+    # Get-Process 返回的外部进程需提前持有句柄，退出后才能可靠读取 ExitCode。
+    $null = $instance.Handle
+    $request = Start-Process -FilePath $installed -ArgumentList '--quit-for-update', $instance.Id -WindowStyle Hidden -PassThru
+    if (!$request.WaitForExit(10000) -or $request.ExitCode -ne 0) {
+        throw '未能发送保存退出请求，未替换程序。'
+    }
+    if (!$instance.WaitForExit(15000) -or $instance.ExitCode -ne 0) {
+        throw '原程序未正常退出，未替换程序。请检查未保存的内容，旧版本请从托盘退出后重试。'
+    }
+}
+if (Get-Process -Name $name -ErrorAction SilentlyContinue) {
+    throw '检测到新启动的实例，未替换程序。'
 }
 
 try {
+    if ($replaceBridge) {
+        if (Test-Path -LiteralPath $bridge) {
+            # 原子换名保留已连接的进程，下次调用由客户端重启桥接。
+            Move-Item -LiteralPath $bridge -Destination "$backup.running"
+        }
+        [IO.File]::Copy($bridgeSource, $bridge)
+    }
+    if ((Get-FileHash -LiteralPath $bridge).Hash -ne $bridgeHash) { throw 'MCP 校验失败' }
     [IO.File]::Copy($source, $installed, $true)
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $hash) {
         throw '更新后文件校验失败。'
@@ -76,8 +90,12 @@ try {
     if (!$hadSqlite -and (Test-Path -LiteralPath $profileDb)) {
         throw "启动失败（$failure），SQLite 已初始化。为防止旧版读取过期数据，已停止自动降级。原程序位于 $backup"
     }
-    if (Test-Path -LiteralPath $bridgeBackup) { [IO.File]::Copy($bridgeBackup, $bridge, $true) }
     try {
+        if (Test-Path -LiteralPath "$backup.running") {
+            [IO.File]::Copy($bridgeBackup, $bridge, $true)
+        } elseif ($replaceBridge -and !(Test-Path -LiteralPath $bridgeBackup) -and (Test-Path -LiteralPath $bridge)) {
+            Move-Item -LiteralPath $bridge -Destination "$backup.failed-mcp"
+        }
         [IO.File]::Copy($backup, $installed, $true)
         Start-StickyTips
     } catch {

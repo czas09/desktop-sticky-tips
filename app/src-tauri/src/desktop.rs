@@ -186,6 +186,12 @@ fn register_shortcut(
         })
 }
 
+pub fn request_quit(app: &AppHandle, updating: bool) {
+    if let Ok(window) = main_window(app) {
+        let _ = window.emit_to("main", "save-before-quit", updating);
+    }
+}
+
 fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show_tips", "显示小贴士", true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, "hide_tips", "隐藏小贴士", true, None::<&str>)?;
@@ -198,11 +204,7 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show_tips" => window_action(app, show),
             "hide_tips" => window_action(app, hide),
-            "quit_tips" => {
-                if let Ok(window) = main_window(app) {
-                    let _ = window.emit_to("main", "save-before-quit", ());
-                }
-            }
+            "quit_tips" => request_quit(app, false),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

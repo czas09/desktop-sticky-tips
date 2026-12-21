@@ -35,10 +35,25 @@ fn show_window(app: AppHandle) -> Result<(), String> {
     desktop::restore(&app)
 }
 
+const UPDATE_EXIT: &str = "--quit-for-update";
+
+fn update_target(args: &[String]) -> Option<u32> {
+    match args {
+        [_, flag, pid] if flag == UPDATE_EXIT => pid.parse().ok(),
+        _ => None,
+    }
+}
+
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            let _ = desktop::restore(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(pid) = update_target(&args) {
+                if pid == std::process::id() {
+                    desktop::request_quit(app, true);
+                }
+            } else {
+                let _ = desktop::restore(app);
+            }
         }))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -48,6 +63,11 @@ fn main() {
         .manage(db::Store::default())
         .manage(reminder::Reminders::default())
         .setup(|app| {
+            // 若请求到达前原实例已经退出，辅助进程不能变成新的桌面实例。
+            if std::env::args().nth(1).as_deref() == Some(UPDATE_EXIT) {
+                app.handle().exit(0);
+                return Ok(());
+            }
             desktop::setup(app.handle())?;
             bridge::start(app.handle().clone());
             reminder::setup(app.handle());
@@ -81,4 +101,15 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("桌面小贴士启动失败");
+}
+
+#[test]
+fn update_request_requires_an_explicit_target() {
+    let parse =
+        |args: &[&str]| update_target(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(parse(&["tips", UPDATE_EXIT, "42"]), Some(42));
+    assert_eq!(parse(&["tips"]), None);
+    assert_eq!(parse(&["tips", UPDATE_EXIT]), None);
+    assert_eq!(parse(&["tips", UPDATE_EXIT, "invalid"]), None);
+    assert_eq!(parse(&["tips", "--open", "42"]), None);
 }
