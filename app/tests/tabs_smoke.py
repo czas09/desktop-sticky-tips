@@ -108,13 +108,56 @@ def tab_highlight(page, theme):
     }""")
 
 
-def layout(page):
-    button(page, '全部页签').click()
-    menu = page.get_by_role('dialog', name='全部页签')
-    expect(menu.locator('.panel-option')).to_have_count(9)
-    menu.get_by_role('button', name=re.compile('^字符')).click()
+def tab_menu(page):
+    trigger = button(page, '全部页签')
+    menu = page.get_by_role('menu', name='全部页签')
+    items = menu.get_by_role('menuitemradio')
+    tab(page, 'Git')
+    trigger.click()
+    expect(trigger).to_have_attribute('aria-expanded', 'true')
+    expect(items).to_have_count(9)
+    expect(items.nth(7)).to_have_attribute('aria-checked', 'true')
+    expect(items.nth(7)).to_be_focused()
+    expect(items.nth(7)).to_have_attribute('aria-keyshortcuts', 'Alt+8')
+    expect(page.get_by_role('dialog')).to_have_count(0)
+    trigger.click()
+    expect(menu).to_be_hidden()
+    trigger.press('ArrowDown')
+    page.keyboard.press('End')
+    expect(items.last).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(items.first).to_be_focused()
+    page.keyboard.press('ArrowUp')
+    expect(items.last).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(trigger).to_be_focused()
+    expect(trigger).to_have_attribute('aria-expanded', 'false')
+    expect(page.locator('#tab-git')).to_have_attribute('aria-selected', 'true')
+    trigger.press('Enter')
+    page.keyboard.press('Tab')
+    expect(menu).to_be_hidden()
+    expect(button(page, '置顶窗口')).to_be_focused()
+    trigger.click()
+    button(page, '窗口透明度').click()
+    expect(menu).to_be_hidden()
+    expect(page.locator('.opacity-popover')).to_be_visible()
+    trigger.click()
+    expect(page.locator('.opacity-popover')).to_be_hidden()
+    page.keyboard.press('Home')
+    page.keyboard.press('Enter')
+    expect(page.locator('#tab-todo')).to_be_focused()
+    trigger.click()
+    page.keyboard.press('Alt+Digit8')
+    expect(menu).to_be_hidden()
+    expect(page.locator('#tab-git')).to_be_focused()
+    trigger.click()
+    menu.get_by_role('menuitemradio', name='字符').click()
     expect(menu).to_be_hidden()
     expect(page.locator('#tab-symbols')).to_be_focused()
+
+
+def layout(page):
+    tab_menu(page)
     for theme in ['dark', 'light']:
         if theme == 'light':
             button(page, '设置').click()
@@ -124,6 +167,18 @@ def layout(page):
         tab_highlight(page, theme)
         for width, height in [(360, 380), (380, 800), (950, 720)]:
             page.set_viewport_size(dict(width=width, height=height))
+            trigger = button(page, '全部页签')
+            trigger.click()
+            menu = page.get_by_role('menu', name='全部页签')
+            expect(menu).to_be_in_viewport(ratio=1)
+            assert menu.evaluate("""el => {
+                const title = el.previousElementSibling.getBoundingClientRect()
+                const box = el.getBoundingClientRect()
+                return box.left === title.left && box.top >= title.bottom && box.top <= title.bottom + 8
+                    && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth
+            }"""), (theme, width)
+            page.mouse.click(width - 8, height - 8)
+            expect(menu).to_be_hidden()
             for i, name in enumerate(TABS, 1):
                 page.keyboard.press(f'Alt+Digit{i}')
                 expect(page.get_by_role('tab', name=name, exact=True)).to_have_attribute('aria-selected', 'true')

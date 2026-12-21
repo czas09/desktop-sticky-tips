@@ -28,7 +28,8 @@ with sync_playwright() as api:
     # 使用桌面端布局和内置示例，让设置页包含 MCP，不连接本机数据库。
     fixture = Path(__file__).resolve().parents[2] / "tests" / "settings_smoke.py"
     page.add_init_script(run_path(str(fixture))["MOCK"])
-    page.goto(os.getenv("STICKY_TIPS_TEST_URL", "http://127.0.0.1:1420/"))
+    url = os.getenv("STICKY_TIPS_TEST_URL", "http://127.0.0.1:1420/")
+    page.goto(url)
     click(page, "设置")
     capture(page, "settings")
     click(page, "取消")
@@ -66,4 +67,12 @@ with sync_playwright() as api:
     page.get_by_label("指令内容", exact=True).fill("git status --short\ngit diff --stat\ngit diff --cached --check")
     click(page, "保存")
     capture(page, "commands", page.locator(".copy-card").filter(has_text="提交前检查"))
+
+    git = browser.new_page(viewport={"width": 380, "height": 720}, locale="zh-CN")
+    git.add_init_script(run_path(str(fixture.with_name("tabs_smoke.py")))["NATIVE"])
+    git.goto(url)
+    tab(git, "Git")
+    git.get_by_text("验收提交", exact=True).first.wait_for()
+    click(git, "全部页签")
+    capture(git, "tab-menu")
     browser.close()

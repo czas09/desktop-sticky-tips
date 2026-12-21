@@ -27,8 +27,23 @@
   display:flex; align-items:center; gap:8px; padding:3px 5px; font-size:18px;
   font-weight:650; color:var(--accent-primary); -webkit-app-region:no-drag;
 }
-.current-panel:hover,.panel-option:hover { background:var(--surface-pill) }
+.current-panel:hover,.current-panel[aria-expanded=true],.panel-option:hover { background:var(--surface-pill) }
 .current-panel .character-mark { width:22px; height:22px }
+.tab-picker { position:relative; -webkit-app-region:no-drag }
+.tab-chevron { transition:transform .15s ease }
+.current-panel[aria-expanded=true] .tab-chevron { transform:rotate(180deg) }
+.tab-menu {
+  position:absolute; z-index:4; top:calc(100% + 4px); left:0;
+  width:min(224px, 100vw - 28px); max-height:calc(100dvh - 56px);
+  overflow-y:auto; overscroll-behavior:contain; padding:5px;
+  background:var(--paper-card); border:1px solid var(--border-subtle); border-radius:11px;
+  box-shadow:var(--shadow-window); animation:tab-dropdown .14s ease-out;
+}
+@keyframes tab-dropdown { from { opacity:0; transform:translateY(-4px) } }
+.tab-menu .panel-option { min-height:36px; padding:4px 9px }
+.tab-menu .panel-option > svg:first-child { width:20px }
+.tab-menu kbd { color:var(--sub); font-size:12px; font-weight:500 }
+.tab-menu [aria-checked=true] kbd { color:inherit }
 .tab-group {
   --tab-gap:2px; --tab-inset:4px;
   position:relative; isolation:isolate; flex:none; display:flex; align-items:stretch; gap:var(--tab-gap);
@@ -60,7 +75,7 @@
 .panel-menu[open],.inline-fill { animation:panel-enter .18s ease-out }
 @keyframes panel-enter { from { opacity:0; transform:translateY(5px) } }
 .panel-option,.group-line { width:100%; display:flex; align-items:center; gap:8px; min-height:42px; padding:4px 7px }
-.panel-option[aria-pressed=true] { background:var(--soft); color:var(--accent-primary) }
+.panel-option[aria-pressed=true],.panel-option[aria-checked=true] { background:var(--soft); color:var(--accent-primary) }
 .panel-option kbd { margin-left:auto }
 .group-line { background:var(--paper-card); border-bottom:1px solid var(--border-subtle) }
 .group-line span { flex:1; overflow-wrap:anywhere }
@@ -218,6 +233,7 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
   .alarm-list .alarm-card { padding:8px 10px }
 }
 @media (height<=480px) {
+  .tab-menu .panel-option { min-height:34px }
   .full-window .paper { padding:5px 10px }
   .paper strong { display:inline; font-size:18px; margin-left:8px }
   .ring,.widget-footer:not(:has(.link-btn)) { display:none }

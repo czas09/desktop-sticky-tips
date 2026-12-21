@@ -22,7 +22,9 @@ const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
   symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:ChartNoAxesColumn }
-const tabMenu = ref<HTMLDialogElement>()
+const tabMenuOpen = ref(false)
+const tabMenu = ref<HTMLElement>()
+const tabTrigger = ref<HTMLButtonElement>()
 const libraries = ['prompt','bookmark','command','path'] as const
 const copyPanels = new Map<CopyPanelKind, InstanceType<typeof CopyPanel>>()
 const variable = ref('')
@@ -174,6 +176,7 @@ onMounted(() => {
     poll = window.setInterval(refreshExternal, 5000)
   }
   window.addEventListener('resize', resize)
+  window.addEventListener('blur', closeTabMenu)
   window.addEventListener('keydown', panelShortcut)
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
@@ -186,13 +189,41 @@ onBeforeUnmount(() => {
   stopUpdates?.()
   quitListener?.()
   window.removeEventListener('resize', resize)
+  window.removeEventListener('blur', closeTabMenu)
   window.removeEventListener('keydown', panelShortcut)
   window.removeEventListener('visibilitychange', flushWhenHidden)
   night.removeEventListener('change', applyTheme)
 })
+function closeTabMenu() {
+  tabMenuOpen.value = false
+}
+function onPickerFocusOut(event: FocusEvent) {
+  const picker = event.currentTarget as HTMLElement
+  if (!(event.relatedTarget instanceof Node && picker.contains(event.relatedTarget))) closeTabMenu()
+}
+async function openTabMenu() {
+  opacityPopover.value = false
+  tabMenuOpen.value = true
+  await nextTick()
+  tabMenu.value?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus()
+}
+function tabMenuKeys(event: KeyboardEvent, index: number) {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape') event.preventDefault()
+    closeTabMenu()
+    tabTrigger.value?.focus()
+    return
+  }
+  const count = panels.value.length
+  const next = ({ ArrowUp: (index + count - 1) % count, ArrowDown: (index + 1) % count, Home: 0, End: count - 1 })[event.key]
+  if (next == null) return
+  event.preventDefault()
+  tabMenu.value?.querySelectorAll('button')[next]?.focus()
+}
 function switchPanel(panel: Panel) {
   active.value = panel
-  tabMenu.value?.close()
+  closeTabMenu()
   opacityPopover.value = false
 }
 function focusSearch() {
@@ -204,7 +235,7 @@ function panelShortcut(event: KeyboardEvent) {
   if (!ready.value || compact.value || document.querySelector("dialog[open]")) return
   if (!event.altKey) {
     const target = event.target
-    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role=slider]'))) return
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role=slider], [role=menu]'))) return
     const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
     const onTabs = target instanceof Element && target.closest('[role="tablist"]')
     if (!arrow && !(onTabs && (event.key === 'Home' || event.key === 'End'))) return
@@ -511,9 +542,20 @@ async function toggleCompact() {
     </header>
     <div v-show="!compact" class="full-window" :inert="!!settings || !!editor">
       <header class="widget-header" @mousedown="startWindowDrag">
-        <button class="current-panel" aria-label="全部页签" aria-haspopup="dialog" @click="tabMenu?.showModal()">
-          <component :is="icons[active]" :size="20"/>{{ allPanels.find(p => p.id === active)?.title }}<ChevronDown :size="15"/>
-        </button>
+        <div class="tab-picker" @mousedown.stop @focusout="onPickerFocusOut">
+          <button ref="tabTrigger" class="current-panel" aria-label="全部页签" aria-haspopup="menu"
+            :aria-expanded="tabMenuOpen" aria-controls="tab-menu" @click="tabMenuOpen ? closeTabMenu() : openTabMenu()"
+            @keydown.down.prevent="openTabMenu" @keydown.up.prevent="openTabMenu">
+            <component :is="icons[active]" :size="20"/>{{ allPanels.find(p => p.id === active)?.title }}<ChevronDown class="tab-chevron" :size="15"/>
+          </button>
+          <div v-show="tabMenuOpen" ref="tabMenu" id="tab-menu" class="tab-menu" role="menu" aria-label="全部页签" @mousedown.self.prevent>
+            <button v-for="(p,i) in panels" :key="p.id" class="panel-option" role="menuitemradio" tabindex="-1"
+              :aria-checked="active===p.id" :aria-keyshortcuts="tabShortcut(i)" @keydown="tabMenuKeys($event, i)" @click="focusPanel(p.id)">
+              <component :is="icons[p.id]" :size="17"/>{{ p.title }}<Check v-if="active===p.id" :size="14" aria-hidden="true"/>
+              <kbd v-if="tabShortcut(i)" aria-hidden="true">Alt + {{ i+1 }}</kbd>
+            </button>
+          </div>
+        </div>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
           <button v-if="active !== 'symbols' && active !== 'git' && active !== 'usage'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
@@ -532,12 +574,6 @@ async function toggleCompact() {
           <span v-for="panel in panels" :key="panel.id"><component :is="icons[panel.id]" :size="17"/></span>
         </div>
       </nav>
-      <dialog ref="tabMenu" class="panel-menu" aria-label="全部页签">
-        <header class="drawer-header"><h2>全部页签</h2><button class="icon-btn" aria-label="关闭" @click="tabMenu?.close()"><X :size="16"/></button></header>
-        <button class="panel-option" v-for="(p,i) in panels" :key="p.id" :aria-pressed="active===p.id" @click="focusPanel(p.id)">
-          <component :is="icons[p.id]" :size="17"/>{{ p.title }}<kbd v-if="tabShortcut(i)">Alt + {{i+1}}</kbd>
-        </button>
-      </dialog>
       <div v-if="opacityPopover" class="opacity-popover" @keydown.esc="opacityPopover = false">
         <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>

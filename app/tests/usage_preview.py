@@ -48,7 +48,7 @@ def exercise(page):
     expect(usage).to_have_attribute("aria-selected", "true")
     assert usage.get_attribute("aria-keyshortcuts") is None
     button(frame, "全部页签").click()
-    expect(button(frame, "用量")).to_be_visible()
+    expect(frame.get_by_role("menuitemradio", name="用量", checked=True)).to_be_visible()
     page.keyboard.press("Escape")
     rows = frame.locator(".session")
     groups = frame.locator(".distribution")
