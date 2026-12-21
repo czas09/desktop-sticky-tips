@@ -52,12 +52,12 @@ impl Report {
             for c in b.calls.iter().filter(|c| !c.interval.is_empty()) {
                 intervals
                     .entry(c.interval.as_str())
-                    .and_modify(|key: &mut Option<&str>| {
-                        if *key != Some(&c.key) {
-                            *key = None
+                    .and_modify(|saved: &mut Option<&Call>| {
+                        if saved.is_some_and(|old| old.key != c.key) {
+                            *saved = None
                         }
                     })
-                    .or_insert(Some(c.key.as_str()));
+                    .or_insert(Some(c));
             }
         }
         let mut owned: HashMap<&str, (&Batch, &Call, i64)> = HashMap::new();
@@ -83,8 +83,8 @@ impl Report {
                     }
                 }
                 if c.legacy {
-                    if let Some(key) = intervals.get(c.key.as_str()) {
-                        if key.is_none() {
+                    if let Some(response) = intervals.get(c.key.as_str()) {
+                        if response.is_none_or(|r| !r.same_usage(c.counts, c.reasoning)) {
                             status.pending += 1
                         }
                         continue;
@@ -110,6 +110,33 @@ impl Report {
                     .or_insert((b, c, c.at));
             }
         }
+        // 恢复历史后，新轮次开头可能先重复上一段的末次用量。只认有明确来源、
+        // 相同计量会话和完整检查点的旧响应。原段缺失时保留这笔用量。
+        let mut confirmed = HashMap::new();
+        for &(b, c, at) in owned.values() {
+            if !c.legacy && !c.checkpoint.is_empty() && !b.meter.is_empty() {
+                let key = (&b.session, &b.meter, &c.checkpoint, c.counts, c.reasoning);
+                let first = confirmed.entry(key).or_insert(at);
+                *first = (*first).min(at);
+            }
+        }
+        owned.retain(|_, (b, c, at)| {
+            if b.history_base.is_empty()
+                || !c.legacy
+                || c.basis != "用量事件"
+                || !b.calls.first().is_some_and(|first| first.key == c.key)
+            {
+                return true;
+            }
+            let key = (
+                &b.history_base,
+                &b.meter,
+                &c.checkpoint,
+                c.counts,
+                c.reasoning,
+            );
+            confirmed.get(&key).is_none_or(|first| *first >= *at)
+        });
         let mut report = Self {
             status,
             ..Default::default()

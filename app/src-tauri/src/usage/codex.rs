@@ -25,7 +25,12 @@ struct Payload {
     compaction_response_id: Option<String>,
     latest_token_usage_record: Option<Response>,
     history_mode: Option<String>,
+    history_base: Option<HistoryBase>,
     subagent_history_start_ordinal: Option<u64>,
+}
+#[derive(Deserialize)]
+struct HistoryBase {
+    thread_id: Option<String>,
 }
 #[derive(Deserialize)]
 struct Settings {
@@ -109,6 +114,12 @@ struct Observation {
     response: bool,
     paired: bool,
 }
+struct CheckpointPair {
+    response: usize,
+    legacy_total: Counts,
+    // 跨工具输出的候选先保留两条，直到相邻检查点证明两个累计域同步增长。
+    unconfirmed: Option<usize>,
+}
 #[derive(Default)]
 struct Reader {
     owner: String,
@@ -123,6 +134,8 @@ struct Reader {
     observations: Vec<Observation>,
     responses: HashMap<String, usize>,
     pending: Option<usize>,
+    after_tool: bool,
+    pairs: Vec<CheckpointPair>,
     intervals: HashMap<Counts, Vec<usize>>,
     seen: HashSet<(u32, Counts)>,
     invalid: usize,
@@ -130,12 +143,16 @@ struct Reader {
 impl Reader {
     fn push(&mut self, mut item: Observation, compact: bool) {
         let previous = self.pending.take();
+        let after_tool = std::mem::take(&mut self.after_tool);
         if item.response {
             if let Some(&pos) = self.responses.get(&item.call.key) {
                 let old = &mut self.observations[pos];
                 if compact && old.call.basis != "上下文压缩" {
                     old.call.basis = "上下文压缩".into();
-                    self.offset = plus(self.offset, old.call.counts);
+                    // 已配对的压缩响应也出现在旧累计中，不能再扣一次。
+                    if !old.paired {
+                        self.offset = plus(self.offset, old.call.counts);
+                    }
                 }
                 if old.call.turn != item.call.turn
                     && !old.call.turn.is_empty()
@@ -162,6 +179,7 @@ impl Reader {
         let candidates = self.intervals.entry(item.call.counts).or_default();
         let compatible = |o: &Observation| {
             !o.paired
+                && o.call.same_usage(item.call.counts, item.call.reasoning)
                 && o.owner == item.owner
                 && o.response != item.response
                 && o.epoch == item.epoch
@@ -179,10 +197,21 @@ impl Reader {
                 pos = None;
                 item.call.pending = true
             } else if pos.is_none() {
-                pos = previous.filter(|&i| {
+                let adjacent = previous.filter(|&i| {
                     let o = &self.observations[i];
                     compatible(o) && o.call.turn == item.call.turn && !o.call.turn.is_empty()
                 });
+                if !after_tool {
+                    pos = adjacent;
+                } else if let (Some(response), false, Some(legacy_total)) =
+                    (adjacent, item.response, item.total)
+                {
+                    self.pairs.push(CheckpointPair {
+                        response,
+                        legacy_total,
+                        unconfirmed: Some(self.observations.len()),
+                    });
+                }
             }
             if let Some(i) = pos {
                 let old = &mut self.observations[i];
@@ -195,6 +224,13 @@ impl Reader {
                     }
                     *old = item;
                 } else {
+                    if let Some(legacy_total) = item.total {
+                        self.pairs.push(CheckpointPair {
+                            response: i,
+                            legacy_total,
+                            unconfirmed: None,
+                        });
+                    }
                     old.call.interval = item.call.key;
                     old.call.checkpoint = item.call.checkpoint
                 }
@@ -213,6 +249,51 @@ impl Reader {
             self.pending = Some(i)
         }
         self.observations.push(item);
+    }
+
+    fn align_tool_outputs(&mut self) {
+        let mut matches = HashSet::new();
+        for pair in self.pairs.windows(2) {
+            let [a, b] = pair else { continue };
+            if a.unconfirmed.is_none() && b.unconfirmed.is_none() {
+                continue;
+            }
+            if pair.iter().any(|p| {
+                p.unconfirmed.is_some_and(|i| {
+                    let e = &self.observations[i];
+                    let r = &self.observations[p.response];
+                    e.paired || r.paired || !r.call.same_usage(e.call.counts, e.call.reasoning)
+                })
+            }) {
+                continue;
+            }
+            let x = &self.observations[a.response];
+            let y = &self.observations[b.response];
+            let (Some(left), Some(right)) = (x.total, y.total) else {
+                continue;
+            };
+            if x.owner == y.owner
+                && x.epoch == y.epoch
+                && x.call.turn == y.call.turn
+                && minus(right, left) == Some(y.call.counts)
+                && minus(b.legacy_total, a.legacy_total) == Some(y.call.counts)
+            {
+                matches.extend([a.response, b.response]);
+            }
+        }
+        for pair in &self.pairs {
+            let Some(i) = pair.unconfirmed else { continue };
+            if matches.contains(&pair.response) {
+                let (before, after) = self.observations.split_at_mut(i);
+                let old = &mut before[pair.response];
+                let event = &mut after[0];
+                old.call.interval = event.call.key.clone();
+                old.call.checkpoint = event.call.checkpoint.clone();
+                old.paired = true;
+                event.paired = true;
+            }
+        }
+        self.observations.retain(|o| o.response || !o.paired);
     }
 
     fn response(&mut self, keys: &Keys, r: Response, at: i64, compact: bool) {
@@ -320,6 +401,8 @@ impl Reader {
                             && o.owner == self.owner
                             && o.epoch == self.epoch
                             && o.total == Some(total)
+                            && o.call
+                                .same_usage(counts, last.and_then(|l| l.reasoning_output_tokens))
                             && o.call.turn == self.turn
                     });
                 if let Some(i) = matching.next() {
@@ -344,7 +427,15 @@ impl Reader {
             self.offset = plus(self.offset, prev.unwrap());
             if let Some(i) = self.pending {
                 let o = &mut self.observations[i];
-                if o.response && Some(o.call.counts) == current && o.call.turn == self.turn {
+                if o.response
+                    && o.owner == self.owner
+                    && current.is_some_and(|counts| {
+                        o.call
+                            .same_usage(counts, last.and_then(|l| l.reasoning_output_tokens))
+                    })
+                    && o.call.turn == self.turn
+                    && (!self.after_tool || o.total == Some(plus(prev.unwrap(), total)))
+                {
                     o.epoch = self.epoch;
                     if o.total == Some(total) {
                         self.offset = [0; 4]
@@ -447,13 +538,13 @@ impl Reader {
                 kind: Option<String>,
             }
             let b: Boundary = serde_json::from_str(e.payload.get())?;
-            if b.role.as_deref() == Some("user")
-                || matches!(
-                    b.kind.as_deref(),
-                    Some("function_call_output" | "custom_tool_call_output")
-                )
-            {
+            if b.role.as_deref() == Some("user") {
                 self.pending = None
+            } else if matches!(
+                b.kind.as_deref(),
+                Some("function_call_output" | "custom_tool_call_output")
+            ) {
+                self.after_tool = true;
             }
             return Ok(());
         }
@@ -472,6 +563,10 @@ impl Reader {
                     .session_id
                     .map(|s| keys.id("cx", &s))
                     .unwrap_or_else(|| batch.session.clone());
+                batch.meter = self.owner.clone();
+                if let Some(thread) = p.history_base.and_then(|base| base.thread_id) {
+                    batch.history_base = keys.id("cx", &thread);
+                }
                 #[derive(Deserialize)]
                 struct Source {
                     subagent: Sub,
@@ -547,6 +642,7 @@ pub fn read(path: &Path, keys: &Keys, batch: &mut Batch) -> Result<()> {
         }
         Ok(())
     })?;
+    reader.align_tool_outputs();
     batch.invalid = reader.invalid;
     batch.calls = reader.observations.into_iter().map(|o| o.call).collect();
     Ok(())

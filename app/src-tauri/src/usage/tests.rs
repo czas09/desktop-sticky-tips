@@ -431,6 +431,116 @@ fn segmented_history_and_out_of_order_checks() {
 }
 
 #[test]
+fn pair_only_equal_usage_and_do_not_shift_later_responses() {
+    let b = parse(
+        meta("s")
+            + &turn("t")
+            + &count(2, 8)
+            + &response("a", 3, 11, 4)
+            + &count(3, 11)
+            + &response("b", 4, 15, 5)
+            + &count(4, 15),
+    );
+    assert_eq!(b.calls.len(), 3);
+    assert!(b.calls[0].legacy);
+    assert!(b.calls[1..]
+        .iter()
+        .all(|c| !c.legacy && !c.checkpoint.is_empty()));
+    let changed = count(3, 3).replace(
+        r#""reasoning_output_tokens":3"#,
+        r#""reasoning_output_tokens":2"#,
+    );
+    let b = parse(meta("s") + &turn("t") + &response("a", 3, 3, 2) + &changed);
+    assert_eq!(b.calls.len(), 2);
+    let report = Report::build([&b].into_iter(), Status::default());
+    assert_eq!(report.status.pending, 1);
+    assert_eq!(report.sessions[&b.session].len(), 1);
+}
+
+#[test]
+fn shifted_totals_across_tool_output_require_matching_deltas() {
+    let tool = event(
+        "response_item",
+        json!({"type":"custom_tool_call_output"}),
+        3,
+    );
+    let first = meta("s") + &turn("t") + &response("a", 3, 3, 2) + &tool + &count(3, 13);
+    assert_eq!(parse(first.clone()).calls.len(), 2);
+    let next = first + &response("b", 4, 7, 4) + &tool;
+    let ok = parse(next.clone() + &count(4, 17));
+    assert_eq!(ok.calls.len(), 2);
+    assert!(ok
+        .calls
+        .iter()
+        .all(|c| !c.legacy && !c.checkpoint.is_empty()));
+    assert_eq!(parse(next + &count(4, 19)).calls.len(), 4);
+}
+
+#[test]
+fn paired_compaction_keeps_the_legacy_baseline() {
+    let compact = event(
+        "compacted",
+        json!({"compaction_response_id":"x","latest_token_usage_record":{
+        "response_id":"x","usage":usage(2),"thread_token_usage":usage(2)}}),
+        4,
+    );
+    let b = parse(
+        meta("a")
+            + &turn("t")
+            + &response("x", 2, 2, 2)
+            + &count(2, 2)
+            + &compact
+            + &response("y", 3, 5, 5)
+            + &event("response_item", json!({"type":"function_call_output"}), 6)
+            + &count(3, 5),
+    );
+    assert_eq!(b.calls.len(), 2);
+    assert_eq!(b.calls[0].basis, "上下文压缩");
+    assert!(!b.calls[1].checkpoint.is_empty());
+}
+
+#[test]
+fn restored_checkpoint_needs_the_original_response_and_meter() {
+    let original = parse(meta("s") + &turn("t") + &response("a", 3, 8, 2) + &count(3, 8));
+    let restored = |id, meter, base, n| {
+        parse(
+            event(
+                "session_meta",
+                json!({
+                    "id":id, "session_id":meter, "history_base":{"thread_id":base}
+                }),
+                0,
+            ) + &turn("next")
+                + &count(3, n)
+                + &response("b", 4, n + 4, 5)
+                + &count(4, n + 4),
+        )
+    };
+    let size = |a: &Batch, b: &Batch| {
+        Report::build([a, b].into_iter(), Status::default())
+            .sessions
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+    };
+    let next = restored("s", "s", "s", 8);
+    assert_eq!(size(&next, &original), 2);
+    assert_eq!(size(&original, &next), 2);
+    assert_eq!(size(&Batch::default(), &next), 2);
+    assert_eq!(size(&original, &restored("s", "s", "other", 8)), 3);
+    assert_eq!(size(&original, &restored("s", "other", "s", 8)), 3);
+    assert_eq!(size(&original, &restored("s", "s", "s", 9)), 3);
+    let independent = parse(meta("other") + &turn("t") + &count(3, 8));
+    assert_eq!(size(&original, &independent), 2);
+    let replay = parse(
+        event("session_meta", json!({"id":"other","session_id":"s"}), 0)
+            + &turn("t")
+            + &count(3, 8),
+    );
+    assert_eq!(size(&original, &replay), 1);
+}
+
+#[test]
 fn codex_append_after_discovery_uses_the_matching_stamp() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut index, roots) = setup(tmp.path());

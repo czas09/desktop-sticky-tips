@@ -75,6 +75,10 @@ pub struct Batch {
     pub session: String,
     pub parent: String,
     pub parent_thread: String,
+    #[serde(default)]
+    pub meter: String,
+    #[serde(default)]
+    pub history_base: String,
     pub channel: Channel,
     pub calls: Vec<Call>,
     pub invalid: usize,
@@ -96,6 +100,12 @@ pub struct Call {
     pub unknown: bool,
     pub basis: String,
     pub pending: bool,
+}
+
+impl Call {
+    pub fn same_usage(&self, counts: Counts, reasoning: Option<u64>) -> bool {
+        self.counts == counts && self.reasoning.zip(reasoning).is_none_or(|(a, b)| a == b)
+    }
 }
 
 // 不把异常行、源路径或数据库错误带进诊断信息或 IPC。

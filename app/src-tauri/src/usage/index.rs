@@ -87,7 +87,7 @@ impl File {
             s.push_str(&w);
         }
         let version = match self.channel {
-            Channel::Codex => "cx1",
+            Channel::Codex => "cx2",
             Channel::Cli => "cli2",
             _ => "ag2",
         };
