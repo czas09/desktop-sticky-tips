@@ -27,9 +27,10 @@ if (!entry || !css || output.some(file => file !== entry && file !== css && file
 
 // 在独立视口中加载正式入口，让高度断点、弹窗和快捷键与桌面窗口保持一致。
 const shell = await readFile(new URL('../design/preview.html', import.meta.url), 'utf8')
+const todoControls = todo && await readFile(new URL('../design/todo/controls.html', import.meta.url), 'utf8')
 const html = shell
   .replace('正式版界面预览', usage ? '用量设计预览' : todo ? '待办分组与子待办原型' : '正式版界面预览')
-  .replace('<!-- description -->', todo ? '<span>待办分组与子待办 · 交互原型，刷新恢复示例</span>' : usage ? `<span>用量设计 · 模拟数据</span>
+  .replace('<!-- description -->', todo ? todoControls : usage ? `<span>用量设计 · 模拟数据</span>
     <label>场景
       <select id="scene" aria-label="用量示例场景">
         <option value="normal">正常</option><option value="partial">部分缺价</option>

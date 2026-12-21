@@ -5,6 +5,8 @@ import { colors, moveItem, orderAfter, parseTodo, unique } from '../../src/model
 import { scrollFilters } from '../../src/sorting'
 import SortedGroup from '../../src/SortedGroup.vue'
 import TaskRow from './TaskRow.vue'
+import Comparison from './Comparison.vue'
+import { variant } from './variants'
 import { inbox, sample, task, type Step, type Task } from './sample'
 
 defineOptions({ inheritAttrs: false })
@@ -179,6 +181,7 @@ function removeGroup(name: string) {
 
 <template>
   <section class="pane tasks" aria-label="待办事项">
+    <Teleport to="body"><Comparison v-show="!variant"/></Teleport>
     <div class="widget-toolbar">
       <div class="paper progress" title="清单进度只统计主待办">
         <div><b>主待办进度</b><strong>{{ done }} / {{ board.tasks.length }}</strong></div>
@@ -226,7 +229,7 @@ function removeGroup(name: string) {
           </button>
         </h2>
         <SortedGroup v-show="!hidden.has(group.name)" @move="(from, to) => moveItem(board.tasks, group.items, from, to)">
-          <TaskRow v-for="item in group.items" :key="item.id" :item="item" :history="group.history" :groups="board.groups"
+          <TaskRow v-for="item in group.items" :key="item.id" :item="item" :history="group.history" :groups="board.groups" :variant="variant || 'A'"
             :manual="sort === 'manual'" :query="query" @toggle="step => toggle(item, step)" @move="name => move(item, name)"
             @remove="remove([item])" @filter="name => tag = tag === name ? '' : name" @remove-step="step => toggle(item, step, true)"/>
           <button v-if="!group.items.length" class="add-first" @click="prepare(group.name)"><Plus :size="14"/>添加待办</button>
