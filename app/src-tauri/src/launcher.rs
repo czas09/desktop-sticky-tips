@@ -15,7 +15,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// 本机开发项目清单。新增项目只需在这里追加一项，前端会自动多出一个按钮。
+/// 桌面端可启动的开发项目。
 struct Project {
     id: &'static str,
     name: &'static str,
@@ -28,24 +28,8 @@ struct Project {
     ports: &'static [u16],
 }
 
-const PROJECTS: &[Project] = &[
-    Project {
-        id: "navi",
-        name: "Navi",
-        directory: r"D:\czas09\playground\navi",
-        command: &[r".venv\Scripts\python.exe", "dev.py"],
-        icon: "launch/navi.svg",
-        ports: &[10373],
-    },
-    Project {
-        id: "gridflow",
-        name: "GridFlow",
-        directory: r"D:\czas09\playground\gridflow",
-        command: &["pnpm", "dev"],
-        icon: "launch/gridflow.svg",
-        ports: &[10371, 10372],
-    },
-];
+// 默认不随应用分发本机项目配置。
+const PROJECTS: &[Project] = &[];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
