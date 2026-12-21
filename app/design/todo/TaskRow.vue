@@ -194,11 +194,13 @@ function addStep() {
 .steps .add-step { font-size:12px; min-height:28px; grid-column:1/-1; justify-self:start; margin-top:3px; padding:3px 5px; gap:7px }
 .mini-ring { width:13px; height:13px; border-radius:50%; background:conic-gradient(var(--accent-primary) calc(var(--done) * 1turn),var(--border-subtle) 0); mask:radial-gradient(circle,transparent 4px,black 4.5px) }
 
-/* A · 勾选圈与主标题对齐。 */
-[data-style=A] .steps { margin:-2px 12px 9px 36px }
-[data-style=A] .step { min-height:34px }
-[data-style=A] .step + .step::before { content:""; position:absolute; inset:0 4px auto 26px; height:1px; background:var(--border-subtle) }
+/* A 和 C 共用浅底圆角。A 的整组子项共用一道边框，勾选圈与主标题对齐。 */
+[data-style=A] .steps,[data-style=C] .steps { background:var(--wash); border-radius:9px }
+[data-style=A] .steps { margin:-2px 12px 9px 24px; border:1px solid var(--border-subtle); padding:3px 8px 4px 11px }
+[data-style=A] .step { min-height:31px }
+[data-style=A] .step + .step::before { content:""; position:absolute; inset:0 4px auto 26px; height:1px; background:var(--border-subtle); opacity:.65 }
 [data-style=A] .steps .add-step { margin-left:-5px }
+[data-style=A] .compose { margin-top:2px }
 
 /* B · 三列短卡，编辑时独占一行。 */
 [data-style=B] .steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
@@ -213,7 +215,7 @@ function addStep() {
 [data-style=B] .step:is(:hover,:focus-within) small { visibility:hidden }
 
 /* C · 每次只显示一步，进度分段与浏览顺序分开。 */
-[data-style=C] .steps { background:var(--wash); padding:4px 8px 8px 12px; border-radius:9px }
+[data-style=C] .steps { padding:4px 8px 8px 12px }
 .focus-nav { display:flex; gap:3px; align-items:center; color:var(--sub); font-size:12px }
 .segments { display:flex; flex:1; min-width:0; gap:4px; margin-right:14px; overflow:hidden }
 .segments i { min-width:0; height:4px; border-radius:4px; flex:1; background:var(--border-subtle) }

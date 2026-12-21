@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 
 export const designs = {
-  A: ['极简清单', '每行只留一个勾选圈，适合连续处理。'],
+  A: ['极简清单', '浅色边框围住整组子项，逐行勾选。'],
   B: ['并排卡片', '每项单独一格，适合并行的小任务。'],
   C: ['单步聚焦', '一次看一项，勾完自动切到下一项。'],
   D: ['步骤时间线', '用序号串起先后顺序，标出当前步骤。'],
@@ -14,7 +14,7 @@ export const variant = ref<Variant>()
 const shell = window.parent.document
 const root = document.documentElement
 function syncView() {
-  const key = window.parent.location.hash.slice(1) as Variant
+  const key = (window.parent.location.hash.slice(1) || 'A') as Variant
   variant.value = Object.hasOwn(designs, key) ? key : undefined
   root.classList.toggle('compare', !variant.value)
   shell.body.classList.toggle('compare', !variant.value)
