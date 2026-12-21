@@ -7,7 +7,7 @@
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
 - [子待办五版交互对比](demo/todo-preview.html) · [深色对比图](app/design/guide/todo-options.png) · [浅色对比图](app/design/guide/todo-options-light.png) · [操作说明](前端界面与交互设计指引.md#todo-prototype)
-- [用量页签设计与开发方案](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（模拟数据，含第十个页签）
+- [用量页签设计与开发方案](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（点击导航末尾的四角星图标查看 AI 会话用量，使用模拟数据）
 - [正式版界面预览](demo/preview.html) · 下载后用 Edge 或 Chrome 双击打开，体验九个页签和设置抽屉
 
 正式版预览使用正式前端和示例数据，修改只保存在当前浏览器中。点左上角的页签名称展开[下拉菜单](app/design/guide/tab-menu.png)，点选页签即可切换。再点标题、点菜单外或按 Esc 收起。也可用 Alt + 1…9 按显示顺序切换。

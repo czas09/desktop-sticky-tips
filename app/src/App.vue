@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, ChartNoAxesColumn, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
 import { confirm, message } from '@tauri-apps/plugin-dialog'
 import CharacterMark from './CharacterMark.vue'
+import UsageMark from './UsageMark.vue'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
@@ -21,7 +22,7 @@ const props = defineProps<{ initialPanel?: Panel }>()
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
-  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:ChartNoAxesColumn }
+  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark }
 const tabMenuOpen = ref(false)
 const tabMenu = ref<HTMLElement>()
 const tabTrigger = ref<HTMLButtonElement>()

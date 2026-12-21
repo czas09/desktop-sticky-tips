@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, ChartNoAxesColumn, Check, ChevronDown, ChevronRight, CircleHelp,
+import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleHelp,
   Clock3, Cpu, RefreshCw, SquareTerminal, Triangle, X } from 'lucide-vue-next'
+import UsageMark from '../../src/UsageMark.vue'
 import { estimate, kinds, money, number, sampleSessions, total, type Call } from './sample'
 
 const props = defineProps<{ visible: boolean, scene: string }>()
@@ -160,7 +161,7 @@ onBeforeUnmount(() => {
         <button class="link-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '重试中' : '重试' }}</button>
       </div>
       <div v-if="!rows.length" class="empty-state" role="status">
-        <ChartNoAxesColumn :size="30"/>
+        <UsageMark :size="30"/>
         <strong>暂无本机会话</strong>
         <span>在 Codex 或 Antigravity 完成一次会话后刷新。</span>
         <button class="secondary-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '重新检查' }}</button>
