@@ -599,13 +599,20 @@ fn large_generator_preserves_late_model_and_bad_record_detection() {
     db.execute("UPDATE gen_metadata SET data=?1 WHERE idx=1", [&generator])
         .unwrap();
     db.execute("DELETE FROM steps WHERE idx=2", []).unwrap();
+    // Neon 无独立缓存写入单价，用无写入的实际计价路径验证模型映射。
+    db.execute(
+        "UPDATE steps SET metadata=x'0a0208024a0b10051802200028045a0178a201021801' WHERE idx=1",
+        [],
+    )
+    .unwrap();
     let report = scan(&mut index, &roots, false);
     assert_eq!(report.status.failed, [0; 5]);
     assert_eq!(report.status.invalid, 0);
     let items = report.sessions.values().next().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].call.model, "gemini-4-neon");
-    assert!(items[0].quote.priced_as.is_some());
+    assert_eq!(items[0].quote.priced_as, Some("gemini-4-neon"));
+    assert_eq!(items[0].quote.cost, Some(5 * 3000 + 4 * 150 + 2 * 15000));
     let mut cli = Batch {
         channel: Channel::Cli,
         ..Default::default()
