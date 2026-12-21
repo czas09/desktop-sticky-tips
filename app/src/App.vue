@@ -295,13 +295,9 @@ async function create(kind: Editor['kind'], category?: string) {
     }
     const text = (await clipboardRead()).trim()
     if (editor.value !== form || form.url || form.editedUrl || !webUrl(text)) return
+    // 剪贴板可能是一次性链接。预填只读本地文本，不请求网页。
     form.url = text
-    const result = await pageMetadata(text, true)
-    if (editor.value === form && form.url === text && !form.editedUrl) {
-      if (!form.title.trim() && !form.editedTitle && result.title) form.title = result.title
-      form.faviconUrl = result.faviconUrl ?? undefined
-    }
-  } catch { /* 剪贴板为空、无权限或站点不响应时保留手动录入。 */ }
+  } catch { /* 剪贴板为空或无权限时保留手动录入。 */ }
   finally { form.lookup = false }
 }
 const categoryOptions = computed(() => editor.value ? groupsFor(editor.value.kind).names : [])
@@ -380,22 +376,26 @@ function submitEditor() {
   copyPanels.get(form.kind)?.reveal(form.id ?? items[items.length-1].id)
   editor.value = null
 }
-watch([ready, active], () => {
-  if (ready.value && active.value === 'bookmark') {
-    for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
-  }
-})
-watch(() => data.value.bookmarks.map(item => `${item.id}:${item.url}`).join('\n'), () => {
-  if (ready.value && active.value === 'bookmark') {
-    for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
-  }
-})
+watch(() => data.value.settings.dataDir, () => iconAttempts.clear())
+watch([ready, active, saveError, () => data.value.settings.dataDir,
+  () => data.value.bookmarks.map(item => item.id + ':' + item.url).join('\n')],
+async (_, __, onCleanup) => {
+  if (!desktopMode || !ready.value || active.value !== 'bookmark' || saveError.value) return
+  // 等当前编辑已进入保存队列且写入成功。换库、切页或再次改址后只处理最新一轮。
+  let stale = false
+  onCleanup(() => { stale = true })
+  await writeQueue
+  if (stale || saveError.value) return
+  for (const item of data.value.bookmarks) if (!item.faviconUrl) void fetchIcon(item)
+}, { flush: 'post' })
 async function fetchIcon(item: BookmarkItem) {
   const url = item.url
   if (item.skipMetadata || !webUrl(url) || iconAttempts.get(item.id) === url) return
+  const directory = data.value.settings.dataDir
   iconAttempts.set(item.id, url)
   try {
     const { faviconUrl } = await pageMetadata(url, false)
+    if (data.value.settings.dataDir !== directory) return
     const current = data.value.bookmarks.find(bookmark => bookmark.id === item.id && bookmark.url === url)
     if (current && faviconUrl) current.faviconUrl = faviconUrl
   } catch { /* 彩色首字徽章继续使用。 */ }
