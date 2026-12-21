@@ -1,5 +1,6 @@
 """正式入口的页签验收。仅使用隔离的页面、剪贴板和模拟原生命令。"""
 import os
+from datetime import datetime
 import re
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
@@ -256,11 +257,25 @@ def library(page):
         expect(entry).to_be_visible()
 
 
+def reminder_short_month(page):
+    page.wait_for_function("!!localStorage.getItem('sticky-tips-preview')")
+    page.clock.set_fixed_time(datetime(2027, 1, 31, 21).astimezone())
+    page.evaluate("""() => {
+        const key = 'sticky-tips-preview'
+        const data = JSON.parse(localStorage[key])
+        data.reminders = [{...data.reminders[0], repeat:'monthly', monthDays:[31], monthEnd:false}]
+        localStorage[key] = JSON.stringify(data)
+    }""")
+    page.reload()
+    tab(page, '提醒')
+    expect(page.locator('.next-reminder b')).to_have_text('下次提醒 · 3月31日')
+
+
 if __name__ == '__main__':
     with sync_playwright() as api:
         browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
         print(browser.version)
-        for test in (desktop, layout, symbols, library):
+        for test in (desktop, layout, symbols, library, reminder_short_month):
             ctx = browser.new_context(viewport={'width': 380, 'height': 740})
             page = ctx.new_page()
             page.set_default_timeout(4000)

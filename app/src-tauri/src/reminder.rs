@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
 /// 与前端 `ReminderItem` 对应的一次提醒。
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Reminder {
     pub id: String,
@@ -33,6 +33,8 @@ pub struct Reminder {
     pub enabled: bool,
     #[serde(default)]
     pub last_fired_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 /// 调度器持有的全部状态：提醒列表与稍后提醒队列。
@@ -105,63 +107,40 @@ fn monthly_hit(reminder: &Reminder, date: NaiveDate) -> bool {
     reminder.month_days.contains(&day) || (reminder.month_end && is_last_day)
 }
 
-/// 判断某条提醒在给定的本地时刻是否应该触发。
-///
-/// `fired_today` 表示这条提醒今天是否已经触发过，用于避免同一分钟内重复弹窗，
-/// 也用于「仅一次」的判定。
-/// 判断某条提醒在给定的本地时刻是否应该触发。
-///
-/// `fired_today` 表示这条提醒今天是否已经触发过。
-///
-/// 补触发：触发时刻之后的一段时间内仍可触发，用于覆盖「电脑休眠错过了时间点」
-/// 与「程序在这一分钟之后才启动」两种情况。窗口过后就等到下一个周期。
-fn should_fire(
-    reminder: &Reminder,
-    now: chrono::NaiveDateTime,
-    fired_today: bool,
-    now_millis: i64,
-) -> bool {
-    if !reminder.enabled || fired_today {
+fn scheduled_on(reminder: &Reminder, date: NaiveDate) -> bool {
+    match reminder.repeat.as_str() {
+        "once" => NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d") == Ok(date),
+        "monthly" => monthly_hit(reminder, date),
+        _ => reminder.days.is_empty() || reminder.days.contains(&iso_weekday(date)),
+    }
+}
+
+/// 以计划时刻去重。跨过午夜仍按前一天的日期、星期和月末规则判断补发。
+fn should_fire(reminder: &Reminder, now: chrono::DateTime<Local>) -> bool {
+    if !reminder.enabled {
         return false;
     }
     let Some((hour, minute)) = parse_time(&reminder.time) else {
         return false;
     };
-    let today = now.date();
-
-    // 今天是否属于这条提醒的触发日
-    let scheduled_today = match reminder.repeat.as_str() {
-        "once" => match NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d") {
-            Ok(target) => target == today,
-            Err(_) => return false,
-        },
-        // 每月重复：按真实日历逐日匹配。29/30/31 号在短月里不会被遍历到，自动跳过。
-        "monthly" => monthly_hit(reminder, today),
-        // 每天重复：星期在列表内才触发。空列表视为每天。
-        _ => reminder.days.is_empty() || reminder.days.contains(&iso_weekday(today)),
-    };
-    if !scheduled_today {
-        return false;
-    }
-
-    // 今天这一时刻对应的毫秒时间戳。
-    // 必须按本地时区换算：本地墙上时间转 UTC 会偏移一个时区差。
-    let Some(slot) = today.and_hms_opt(hour, minute, 0) else {
-        return false;
-    };
-    let Some(slot_millis) = Local
-        .from_local_datetime(&slot)
-        .single()
-        .map(|moment| moment.timestamp_millis())
-    else {
-        return false;
-    };
-    if now_millis < slot_millis {
-        // 还没到触发时刻。
-        return false;
-    }
-    // 超过补触发窗口就不再补，等下一个周期。
-    now_millis - slot_millis <= CATCHUP_MILLIS
+    let today = now.date_naive();
+    let earliest = now - chrono::Duration::milliseconds(CATCHUP_MILLIS);
+    let start = earliest.date_naive();
+    let dates = std::iter::once(today).chain((start != today).then_some(start));
+    dates
+        .filter(|&date| scheduled_on(reminder, date))
+        .any(|date| {
+            let Some(slot) = date
+                .and_hms_opt(hour, minute, 0)
+                .and_then(|slot| Local.from_local_datetime(&slot).earliest())
+            else {
+                return false;
+            };
+            let scheduled = slot.timestamp_millis();
+            // 午夜刚新建或改期的提醒不能追溯到昨天。
+            let existed = date == today || reminder.updated_at <= scheduled;
+            existed && slot >= earliest && slot <= now && reminder.last_fired_at < scheduled
+        })
 }
 
 /// 统一计算卡片顺序所需的时间和展示文案，避免两处日期规则不一致。
@@ -184,13 +163,8 @@ fn occurrence(
     for offset in offsets {
         let date = today + chrono::Duration::days(offset);
         let weekday = iso_weekday(date);
-        let matches = match reminder.repeat.as_str() {
-            "once" => true,
-            "monthly" => monthly_hit(reminder, date),
-            _ => reminder.days.is_empty() || reminder.days.contains(&weekday),
-        };
         let slot = date.and_hms_opt(hour, minute, 0)?;
-        if !matches || slot <= now {
+        if !scheduled_on(reminder, date) || slot <= now {
             continue;
         }
         let label = if reminder.repeat == "monthly" {
@@ -216,7 +190,7 @@ fn next_occurrence(reminder: &Reminder, now: chrono::NaiveDateTime) -> Option<St
 
 /// 月度提醒的日期文案：同月「12月25日」 / 跨月「下月1日」 / 跨年。
 fn month_label(date: NaiveDate, today: NaiveDate) -> String {
-    if date.year() == today.year() && date.month() == today.month() {
+    if date.year() == today.year() && date.month() != today.month() + 1 {
         format!("{}月{}日", date.month(), date.day())
     } else if date.year() == today.year() {
         format!("下月{}日", date.day())
@@ -362,23 +336,20 @@ fn tick(app: &AppHandle) {
         return;
     };
     let now = Local::now();
-    let now_local = now.naive_local();
-    let today = now_local.date();
-    let current_millis = now_millis();
+    let current_millis = now.timestamp_millis();
     let mut fired: Vec<String> = Vec::new();
-    let mut regular = Vec::new();
+    let regular;
 
     {
         let mut guard = lock(&state.inner);
         // 先处理稍后提醒队列
-        let current = now_millis();
         let due: Vec<String> = guard
             .snoozes
             .iter()
-            .filter(|(_, at)| *at <= current)
+            .filter(|(_, at)| *at <= current_millis)
             .map(|(id, _)| id.clone())
             .collect();
-        guard.snoozes.retain(|(_, at)| *at > current);
+        guard.snoozes.retain(|(_, at)| *at > current_millis);
 
         for id in due {
             if let Some(reminder) = guard.items.iter().find(|item| item.id == id) {
@@ -387,23 +358,17 @@ fn tick(app: &AppHandle) {
             fired.push(id);
         }
 
-        // 再检查常规提醒
-        for reminder in guard.items.iter_mut() {
-            let fired_today = reminder.last_fired_at > 0
-                && Local
-                    .timestamp_millis_opt(reminder.last_fired_at)
-                    .single()
-                    .is_some_and(|moment| moment.naive_local().date() == today);
-            if !should_fire(reminder, now_local, fired_today, current_millis) {
-                continue;
-            }
-            reminder.last_fired_at = now_millis();
-            regular.push(reminder.clone());
-        }
+        // 不预先写入内存。提交失败时保留原触发记录，下一轮可继续补发。
+        regular = guard
+            .items
+            .iter()
+            .filter(|item| should_fire(item, now))
+            .cloned()
+            .collect::<Vec<_>>();
     }
 
     for item in regular {
-        if crate::db::record_firing(app, &item).is_ok() {
+        if crate::db::record_firing(app, &item, current_millis).is_ok() {
             notify(app, &item);
             fired.push(item.id);
         }
@@ -417,20 +382,7 @@ fn tick(app: &AppHandle) {
 /// 只从已提交的数据库状态刷新调度器。
 pub fn sync_reminders(state: State<'_, Reminders>, reminders: Vec<Reminder>) -> Result<(), String> {
     let mut guard = lock(&state.inner);
-    // 保留 Rust 侧记录的触发时间，避免前端同步把状态冲掉。
-    let previous: Vec<(String, i64)> = guard
-        .items
-        .iter()
-        .map(|item| (item.id.clone(), item.last_fired_at))
-        .collect();
     guard.items = reminders;
-    for item in guard.items.iter_mut() {
-        if let Some((_, fired)) = previous.iter().find(|(id, _)| *id == item.id) {
-            if item.last_fired_at == 0 {
-                item.last_fired_at = *fired;
-            }
-        }
-    }
     // 已经不存在的提醒，其稍后提醒记录一并清理
     let ids: Vec<String> = guard.items.iter().map(|item| item.id.clone()).collect();
     guard.snoozes.retain(|(id, _)| ids.contains(id));
@@ -472,6 +424,7 @@ pub fn test_reminder(app: AppHandle) -> Result<(), String> {
         date: String::new(),
         enabled: true,
         last_fired_at: 0,
+        updated_at: 0,
     };
     notify(&app, &reminder);
     Ok(())
@@ -499,6 +452,7 @@ mod tests {
             date: String::new(),
             enabled: true,
             last_fired_at: 0,
+            updated_at: 0,
         }
     }
 
@@ -510,13 +464,42 @@ mod tests {
         item
     }
 
-    /// 某个日期对应的毫秒时间戳，按本地时区换算。
-    fn millis_at_date(year: i32, month: u32, day: u32, time: &str) -> i64 {
-        Local
-            .from_local_datetime(&at_date(year, month, day, time))
-            .single()
-            .map(|moment| moment.timestamp_millis())
+    fn due_at(item: &Reminder, time: chrono::NaiveDateTime) -> bool {
+        should_fire(item, Local.from_local_datetime(&time).single().unwrap())
+    }
+
+    #[test]
+    fn a_later_slot_today_can_fire_after_an_earlier_notification() {
+        let mut item = reminder(vec![], "18:00", "daily");
+        item.last_fired_at = millis_at("09:01");
+        assert!(!due_at(&item, at("17:59")));
+        assert!(due_at(&item, at("18:00")));
+        item.last_fired_at = millis_at("18:02");
+        assert!(!due_at(&item, at("18:03")));
+    }
+
+    #[test]
+    fn catch_up_checks_the_scheduled_day_across_midnight() {
+        let mut once = reminder(vec![], "23:50", "once");
+        once.date = "2026-12-07".into();
+        let next = |time| at_date(2026, 12, 8, time);
+        assert!(due_at(&once, next("00:10")));
+        assert!(due_at(&once, next("00:50")));
+        assert!(!due_at(&once, next("00:51")));
+        once.last_fired_at = millis_at("23:51");
+        assert!(!due_at(&once, next("00:10")));
+        let mut weekly = reminder(vec![1], "23:50", "daily");
+        assert!(due_at(&weekly, next("00:10")));
+        weekly.updated_at = Local
+            .from_local_datetime(&next("00:05"))
             .unwrap()
+            .timestamp_millis();
+        assert!(!due_at(&weekly, next("00:10")));
+        assert!(!due_at(&reminder(vec![2], "23:50", "daily"), next("00:10")));
+        assert!(due_at(
+            &monthly(vec![], true, "23:50"),
+            at_date(2027, 1, 1, "00:10")
+        ));
     }
 
     /// 某个日期的本地时刻。
@@ -554,19 +537,15 @@ mod tests {
     #[test]
     fn a_daily_reminder_fires_on_its_weekdays_only() {
         // 2026-12-07 是周一
-        let monday = reminder(vec![1], "07:30", "daily");
-        assert!(should_fire(&monday, at("07:30"), false, millis_at("07:30")));
+        let mut monday = reminder(vec![1], "07:30", "daily");
+        assert!(due_at(&monday, at("07:30")));
         // 触发时刻之前不触发
-        assert!(!should_fire(
-            &monday,
-            at("07:29"),
-            false,
-            millis_at("07:29")
-        ));
+        assert!(!due_at(&monday, at("07:29")));
         // 错过一分钟仍在补触发窗口内，会补提醒
-        assert!(should_fire(&monday, at("07:31"), false, millis_at("07:31")));
+        assert!(due_at(&monday, at("07:31")));
         // 今天已触发过时不重复触发
-        assert!(!should_fire(&monday, at("07:30"), true, millis_at("07:30")));
+        monday.last_fired_at = millis_at("07:30");
+        assert!(!due_at(&monday, at("07:30")));
     }
 
     #[test]
@@ -577,30 +556,27 @@ mod tests {
             .unwrap()
             .and_hms_opt(7, 30, 0)
             .unwrap();
-        assert!(!should_fire(
-            &monday_only,
-            tuesday,
-            false,
-            millis_at("07:30")
-        ));
+        assert!(!due_at(&monday_only, tuesday));
     }
 
     #[test]
     fn an_empty_day_list_means_every_day() {
         let daily = reminder(vec![], "07:30", "daily");
-        assert!(should_fire(&daily, at("07:30"), false, millis_at("07:30")));
+        assert!(due_at(&daily, at("07:30")));
     }
 
     #[test]
     fn a_one_time_reminder_fires_only_on_its_date() {
         let mut once = reminder(vec![], "09:00", "once");
         once.date = "2026-12-07".to_owned();
-        assert!(should_fire(&once, at("09:00"), false, millis_at("09:00")));
+        assert!(due_at(&once, at("09:00")));
         // 已触发过则不再触发
-        assert!(!should_fire(&once, at("09:00"), true, millis_at("09:00")));
+        once.last_fired_at = millis_at("09:00");
+        assert!(!due_at(&once, at("09:00")));
+        once.last_fired_at = 0;
         // 日期不符不触发
         once.date = "2026-12-08".to_owned();
-        assert!(!should_fire(&once, at("09:00"), false, millis_at("09:00")));
+        assert!(!due_at(&once, at("09:00")));
     }
 
     #[test]
@@ -608,27 +584,27 @@ mod tests {
         let mut once = reminder(vec![], "09:00", "once");
         once.date = "2026-12-07".to_owned();
         // 目标日当天，但还没到 09:00，不得触发
-        assert!(!should_fire(&once, at("08:00"), false, millis_at("08:00")));
+        assert!(!due_at(&once, at("08:00")));
         // 到点后触发
-        assert!(should_fire(&once, at("09:00"), false, millis_at("09:00")));
+        assert!(due_at(&once, at("09:00")));
     }
 
     #[test]
     fn an_empty_day_list_still_waits_for_the_configured_time() {
         let daily = reminder(vec![], "07:30", "daily");
         // 未到时刻不触发
-        assert!(!should_fire(&daily, at("07:29"), false, millis_at("07:29")));
+        assert!(!due_at(&daily, at("07:29")));
         // 到点触发
-        assert!(should_fire(&daily, at("07:30"), false, millis_at("07:30")));
+        assert!(due_at(&daily, at("07:30")));
     }
 
     #[test]
     fn a_missed_reminder_still_fires_within_the_catch_up_window() {
         let daily = reminder(vec![1], "07:30", "daily");
         // 过了 07:30 五分钟，程序这时才启动，仍应补提醒
-        assert!(should_fire(&daily, at("07:35"), false, millis_at("07:35")));
+        assert!(due_at(&daily, at("07:35")));
         // 超过一小时的补触发窗口后不再补，等下一个周期
-        assert!(!should_fire(&daily, at("09:00"), false, millis_at("09:00")));
+        assert!(!due_at(&daily, at("09:00")));
     }
 
     #[test]
@@ -640,25 +616,20 @@ mod tests {
         let local = Local.timestamp_millis_opt(moment).single().unwrap();
         assert_eq!(local.naive_local(), at("07:30"));
         // 到点后应能触发
-        assert!(should_fire(&daily, at("07:30"), false, moment));
+        assert!(due_at(&daily, at("07:30")));
     }
 
     #[test]
     fn a_disabled_reminder_never_fires() {
         let mut off = reminder(vec![1], "07:30", "daily");
         off.enabled = false;
-        assert!(!should_fire(&off, at("07:30"), false, millis_at("07:30")));
+        assert!(!due_at(&off, at("07:30")));
     }
 
     #[test]
     fn an_invalid_time_is_ignored() {
         let broken = reminder(vec![1], "25:99", "daily");
-        assert!(!should_fire(
-            &broken,
-            at("07:30"),
-            false,
-            millis_at("07:30")
-        ));
+        assert!(!due_at(&broken, at("07:30")));
     }
 
     #[test]
@@ -680,44 +651,19 @@ mod tests {
     fn a_monthly_reminder_fires_on_its_selected_days() {
         // 每月 1 号与 15 号，两天都应触发
         let item = monthly(vec![1, 15], false, "09:30");
-        assert!(should_fire(
-            &item,
-            at_date(2026, 12, 1, "09:30"),
-            false,
-            millis_at_date(2026, 12, 1, "09:30")
-        ));
-        assert!(should_fire(
-            &item,
-            at_date(2026, 12, 15, "09:30"),
-            false,
-            millis_at_date(2026, 12, 15, "09:30")
-        ));
+        assert!(due_at(&item, at_date(2026, 12, 1, "09:30")));
+        assert!(due_at(&item, at_date(2026, 12, 15, "09:30")));
         // 未选中的日期不触发
-        assert!(!should_fire(
-            &item,
-            at_date(2026, 12, 2, "09:30"),
-            false,
-            millis_at_date(2026, 12, 2, "09:30")
-        ));
+        assert!(!due_at(&item, at_date(2026, 12, 2, "09:30")));
     }
 
     #[test]
     fn a_monthly_reminder_skips_february_for_day_thirty_one() {
         // 2027 年 2 月只有 28 天，31 号不应触发
         let item = monthly(vec![31], false, "09:30");
-        assert!(!should_fire(
-            &item,
-            at_date(2027, 2, 28, "09:30"),
-            false,
-            millis_at_date(2027, 2, 28, "09:30")
-        ));
+        assert!(!due_at(&item, at_date(2027, 2, 28, "09:30")));
         // 但在 3 月 31 号要触发
-        assert!(should_fire(
-            &item,
-            at_date(2027, 3, 31, "09:30"),
-            false,
-            millis_at_date(2027, 3, 31, "09:30")
-        ));
+        assert!(due_at(&item, at_date(2027, 3, 31, "09:30")));
     }
 
     #[test]
@@ -725,33 +671,13 @@ mod tests {
         // 「月末」= 当月最后一天
         let item = monthly(Vec::new(), true, "09:30");
         // 2027 年 2 月 28 天
-        assert!(should_fire(
-            &item,
-            at_date(2027, 2, 28, "09:30"),
-            false,
-            millis_at_date(2027, 2, 28, "09:30")
-        ));
+        assert!(due_at(&item, at_date(2027, 2, 28, "09:30")));
         // 2026 年 2 月 28 天
-        assert!(should_fire(
-            &item,
-            at_date(2026, 2, 28, "09:30"),
-            false,
-            millis_at_date(2026, 2, 28, "09:30")
-        ));
+        assert!(due_at(&item, at_date(2026, 2, 28, "09:30")));
         // 4 月 30 天
-        assert!(should_fire(
-            &item,
-            at_date(2027, 4, 30, "09:30"),
-            false,
-            millis_at_date(2027, 4, 30, "09:30")
-        ));
+        assert!(due_at(&item, at_date(2027, 4, 30, "09:30")));
         // 29 号当天不该触发（只有最后一天）
-        assert!(!should_fire(
-            &item,
-            at_date(2027, 4, 29, "09:30"),
-            false,
-            millis_at_date(2027, 4, 29, "09:30")
-        ));
+        assert!(!due_at(&item, at_date(2027, 4, 29, "09:30")));
     }
 
     #[test]
@@ -779,6 +705,13 @@ mod tests {
         assert_eq!(
             next_occurrence(&item, at_date(2026, 11, 20, "10:00")),
             Some("下月1日 09:30".to_owned())
+        );
+        assert_eq!(
+            next_occurrence(
+                &monthly(vec![31], false, "09:30"),
+                at_date(2027, 1, 31, "21:00")
+            ),
+            Some("3月31日 09:30".to_owned())
         );
         // 跨年时用「YYYY年M月D日」
         assert_eq!(
@@ -810,7 +743,7 @@ mod tests {
         late.id = "r-late".to_owned();
         let mut early = monthly(vec![15], false, "08:00");
         early.id = "r-early".to_owned();
-        let mut guard = ReminderState {
+        let guard = ReminderState {
             items: vec![late, early],
             snoozes: Vec::new(),
         };
@@ -818,7 +751,7 @@ mod tests {
         // 「每月 1 号 23:00」早于「每月 15 号 08:00」。
         // 若按文案字符串比较，「下月15日 08:00」会因字典序
         // （'5' < '日'）排在「下月1日 23:00」之前而选错。
-        let best = pick_next(&mut guard, at_date(2026, 11, 20, "10:00"));
+        let best = pick_next(&guard, at_date(2026, 11, 20, "10:00"));
         assert_eq!(best, Some("下月1日 23:00".to_owned()));
     }
 

@@ -485,18 +485,34 @@ pub fn apply_changes(
     })
 }
 
+fn persist_firing(db: &Db, item: &crate::reminder::Reminder, fired_at: i64) -> Result<()> {
+    let t = db.sql.unchecked_transaction()?;
+    // 轮询与写入之间可能发生改期、停用或其他更新。核对完整计划和上次触发时间。
+    let body: String = t.query_row(
+        "SELECT body FROM records WHERE kind='reminders' AND id=?",
+        [&item.id],
+        |row| row.get(0),
+    )?;
+    if serde_json::from_str::<crate::reminder::Reminder>(&body)? != *item {
+        return Err("提醒已变化".into());
+    }
+    t.execute(
+        "UPDATE records SET body=json_set(body,'$.lastFiredAt',?),revision=revision+1
+         WHERE kind='reminders' AND id=?",
+        params![fired_at, item.id],
+    )?;
+    t.execute("UPDATE store_meta SET seq=seq+1", [])?;
+    t.commit()?;
+    Ok(())
+}
+
 pub fn record_firing(
     app: &AppHandle,
     item: &crate::reminder::Reminder,
+    fired_at: i64,
 ) -> std::result::Result<(), String> {
     run(app, |db| {
-        let t = db.sql.unchecked_transaction()?;
-        let n=t.execute("UPDATE records SET body=json_set(body,'$.lastFiredAt',?),revision=revision+1 WHERE kind='reminders' AND id=? AND json_extract(body,'$.time')=? AND json_extract(body,'$.enabled')=1",params![item.last_fired_at,item.id,item.time])?;
-        if n == 0 {
-            return Err("提醒已变化".into());
-        }
-        t.execute("UPDATE store_meta SET seq=seq+1", [])?;
-        t.commit()?;
+        persist_firing(db, item, fired_at)?;
         changed(app, db);
         Ok(())
     })
@@ -656,6 +672,41 @@ mod tests {
         assert_eq!(exec("tips_search", json!({}))?["total"], 0);
         Ok(())
     }
+    #[test]
+    fn failed_firing_can_retry_but_stale_candidates_cannot_overwrite() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join(OLD), legacy().to_string())?;
+        let db = Db::open(root.path())?;
+        call(
+            &db,
+            "agent",
+            &json!({"reminder":2}),
+            "tips_create",
+            json!({"module":"reminder","requestId":"one","data":{"label":"test","time":"07:30"}}),
+        )?;
+        let item = serde_json::from_value(read(&db.sql)?["reminders"][0].clone())?;
+        let initial = seq(&db.sql)?;
+        db.sql.execute_batch(
+            "CREATE TRIGGER fail_write BEFORE UPDATE ON store_meta
+            BEGIN SELECT RAISE(ABORT,'write failed'); END;",
+        )?;
+        assert!(persist_firing(&db, &item, 100).is_err());
+        assert_eq!(read(&db.sql)?["reminders"][0]["lastFiredAt"], 0);
+        assert_eq!(seq(&db.sql)?, initial);
+        db.sql.execute_batch("DROP TRIGGER fail_write")?;
+        persist_firing(&db, &item, 101)?;
+        assert!(persist_firing(&db, &item, 102).is_err());
+        let current = serde_json::from_value(read(&db.sql)?["reminders"][0].clone())?;
+        db.sql.execute(
+            "UPDATE records SET body=json_set(body,'$.days',json('[1]')) WHERE kind='reminders'",
+            [],
+        )?;
+        assert!(persist_firing(&db, &current, 103).is_err());
+        assert_eq!(read(&db.sql)?["reminders"][0]["lastFiredAt"], 101);
+        assert_eq!(seq(&db.sql)?, initial + 1);
+        Ok(())
+    }
+
     #[test]
     fn module_validation() -> Result<()> {
         let dir = tempfile::tempdir()?;

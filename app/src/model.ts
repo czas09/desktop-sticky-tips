@@ -161,7 +161,7 @@ export function daysInMonth(year: number, month: number) {
 
 /** 月度提醒的日期文案：今天 / 明天 / 同月「12月25日」 / 跨月「下月1日」 / 跨年。 */
 function monthLabel(date: Date, today: Date) {
-  if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()) {
+  if (date.getFullYear() === today.getFullYear() && date.getMonth() !== today.getMonth() + 1) {
     return `${date.getMonth() + 1}月${date.getDate()}日`
   }
   if (date.getFullYear() === today.getFullYear()) return `下月${date.getDate()}日`
