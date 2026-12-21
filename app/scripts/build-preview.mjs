@@ -16,7 +16,7 @@ const { output } = await build({
   } } : {},
   build: {
     write: false, modulePreload: false, cssCodeSplit: false,
-    rollupOptions: usage ? { input: 'design/usage/main.ts' } : {},
+    rollupOptions: { input: 'design/usage/main.ts' },
   },
 })
 const entry = output.find(file => file.type === 'chunk' && file.isEntry)

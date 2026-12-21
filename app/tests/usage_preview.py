@@ -36,11 +36,12 @@ def exercise(page):
     frame = page.frame_locator("iframe")
     page.goto((DEMO / "preview.html").as_uri())
     tabs = frame.get_by_role("tab")
-    expect(tabs).to_have_count(9)
+    expect(tabs).to_have_count(10)
     tabs.last.click()
-    expect(tabs.last).to_have_attribute("aria-label", "路径")
-    expect(tabs.last).to_have_attribute("aria-keyshortcuts", "Alt+9")
-    expect(frame.locator(".usage-panel")).to_have_count(0)
+    expect(tabs.last).to_have_attribute("aria-label", "用量")
+    assert tabs.last.get_attribute("aria-keyshortcuts") is None
+    expect(frame.locator(".bill").first).to_contain_text("$1.722")
+    expect(tabs.nth(8)).to_have_attribute("aria-keyshortcuts", "Alt+9")
 
     page.goto((DEMO / "usage-preview.html").as_uri())
     expect(tabs).to_have_count(10)

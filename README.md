@@ -7,8 +7,8 @@
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
 - [待办分组与子待办原型](demo/todo-preview.html) · [深色预览](app/design/guide/todo-groups.png) · [浅色预览](app/design/guide/todo-subtask.png) · [操作说明与方案对比](前端界面与交互设计指引.md#todo-prototype)
-- [用量页签设计与开发方案](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（点击导航末尾的四角星图标查看 AI 会话用量，使用模拟数据）
-- [正式版界面预览](demo/preview.html) · 下载后用 Edge 或 Chrome 双击打开，体验九个页签和设置抽屉
+- [用量采集与计价规则](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（点击导航末尾的四角星图标查看 AI 会话用量，使用模拟数据）
+- [正式版界面预览](demo/preview.html) · 下载后用 Edge 或 Chrome 双击打开，体验十个页签和设置抽屉
 
 正式版预览使用正式前端和示例数据，修改只保存在当前浏览器中。点左上角的页签名称展开[下拉菜单](app/design/guide/tab-menu.png)，点选页签即可切换。再点标题、点菜单外或按 Esc 收起。也可用 Alt + 1…9 按显示顺序切换。
 
@@ -16,7 +16,11 @@
 
 待办原型可用 Edge 或 Chrome 离线打开。默认采用 A 版极简清单，整组子待办共用浅色圆角边框。点进度数字展开或收起子项，点「分组」新建分组，点组名旁的「＋」在该组录入待办。顶栏「五版对比」可查看其他方案。原型不读写真实清单，刷新恢复示例，尚未接入安装版。在 `app` 目录运行 `npm.cmd run preview:todo` 可重新生成原型。
 
-用量设计预览可独立离线打开。点击来源或模型查看相关会话，点会话核对每次调用的费用，按 Esc 返回。外框可切换缺价、读取失败与空列表。运行 `npm.cmd run preview:usage` 更新这份设计稿。它与正式预览分开保存设置，不读取本机 AI 会话。当前安装版保留九个页签。
+**查看模型用量**　点「路径」后的四角星或在标题菜单中选择「用量」。安装版首次进入时只读扫描本机 Codex、Antigravity（含 Insiders）与标准 agy CLI 历史。按今天、近 7 天、近 30 天或全部查看，点来源或模型筛选会话，点会话逐笔核对，Esc 返回。金额是按内置价表折算的 API 等价估算，无法推算订阅实扣或余额。缺价保留 Token。
+
+用量页可见时每分钟检查文件变化。问号里可查看各来源状态、重新索引或清除本机索引。索引位于 `%LOCALAPPDATA%\com.desktopstickytips.widget\usage\index.sqlite3`，不随资料库迁移，不保存会话正文。清除后退出用量页，原始记录不变。无需 Magpie、密钥或联网。
+
+两份离线预览均使用合成调用。[用量专项预览](demo/usage-preview.html) 还可以切换缺价、读取失败与空列表，设置与正式预览分开保存。在 `app` 下运行 `npm.cmd run preview:usage` 可更新。
 
 在 Windows 上准备 Node.js、Rust x64 MSVC 工具链和 Visual Studio C++ 构建工具后，在仓库根目录运行以下命令可构建 NSIS 安装包。
 

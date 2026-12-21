@@ -5,7 +5,7 @@ export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
 export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage'
 export const tabShortcut = (index: number) => index >= 0 && index < 9 ? `Alt+${index + 1}` : undefined
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
-export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }]
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }, { id: 'usage', title: '用量' }]
 export interface TabSetting { id: Panel, visible: boolean }
 export function tabSettings(saved?: TabSetting[]): TabSetting[] {
   const remaining = new Set(allPanels.map(panel => panel.id))

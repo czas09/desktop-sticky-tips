@@ -1,0 +1,167 @@
+{
+  "version": "2026-12-21",
+  "tier": "Standard",
+  "unit": "milli-USD / 1M tokens",
+  "sources": {
+    "OpenAI": "https://developers.openai.com/api/docs/pricing",
+    "Google": "https://aistudio.google.com/docs/pricing"
+  },
+  "models": {
+    "gpt-6.3-astra": {
+      "vendor": "OpenAI",
+      "rates": [8000, 400, 10000, 40000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [16000, 800, 20000, 60000]
+        }
+      ]
+    },
+    "gpt-6.2-astra": {
+      "vendor": "OpenAI",
+      "rates": [8000, 400, 10000, 40000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [16000, 800, 20000, 60000]
+        }
+      ],
+      "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
+    },
+    "gpt-6.2-sol": {
+      "vendor": "OpenAI",
+      "rates": [2000, 100, 2500, 10000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [4000, 200, 5000, 15000]
+        }
+      ]
+    },
+    "gpt-6.1-terra": {
+      "vendor": "OpenAI",
+      "rates": [1000, 50, 1250, 5000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [2000, 100, 2500, 7500]
+        }
+      ]
+    },
+    "gpt-6-luna": {
+      "vendor": "OpenAI",
+      "rates": [100, 10, 125, 500],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [200, 20, 250, 750]
+        }
+      ]
+    },
+    "gemini-4-carbon": {
+      "vendor": "Google",
+      "rates": [4000, 200, null, 20000]
+    },
+    "gemini-4-neon": {
+      "vendor": "Google",
+      "rates": [3000, 150, null, 15000]
+    },
+    "gemini-4-hydrogen": {
+      "vendor": "Google",
+      "rates": [1500, 75, null, 7500]
+    },
+    "gemini-3.8-flash": {
+      "vendor": "Google",
+      "rates": [750, 75, null, 3750]
+    },
+    "gemini-3.5-flash-lite": {
+      "vendor": "Google",
+      "rates": [300, 30, null, 2500]
+    },
+    "gpt-5.5": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-5.5",
+      "rates": [5000, 500, null, 30000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [10000, 1000, null, 45000]
+        }
+      ]
+    },
+    "gpt-5.6-luna": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+      "rates": [200, 20, 250, 1200],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [400, 40, 500, 1800]
+        }
+      ]
+    },
+    "gpt-5.6-terra": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-5.6-terra",
+      "rates": [2000, 200, 2500, 12000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [4000, 400, 5000, 18000]
+        }
+      ]
+    },
+    "gpt-5.6-sol": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+      "rates": [5000, 500, 6250, 30000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [10000, 1000, 12500, 45000]
+        }
+      ]
+    },
+    "gpt-6-astra": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-6-astra",
+      "rates": [10000, 1000, 12500, 50000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [20000, 2000, 25000, 75000]
+        }
+      ]
+    },
+    "gpt-6-sol": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-6-sol",
+      "rates": [2000, 200, 2500, 10000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [4000, 400, 5000, 15000]
+        }
+      ]
+    },
+    "gpt-6.1-sol": {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+      "rates": [2000, 100, 2500, 10000],
+      "tiers": [
+        {
+          "above": 272000,
+          "rates": [4000, 200, 5000, 15000]
+        }
+      ]
+    }
+  },
+  "aliases": {
+    "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
+    "gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen",
+    "gemini-4-carbon-medium": "gemini-4-carbon",
+    "gemini-4-neon-medium": "gemini-4-neon",
+    "gemini-3.8-flash-n": "gemini-3.8-flash",
+    "gemini-3.8-flash-low": "gemini-3.8-flash"
+  }
+}

@@ -9,6 +9,7 @@ import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
+import UsagePanel from './UsagePanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
 import { browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
@@ -587,7 +588,10 @@ async function toggleCompact() {
           @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
           @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
         <LaunchPanel v-show="active === 'launch'" />
-        <slot name="usage" :visible="active === 'usage' && !compact" />
+        <slot name="usage" :visible="active === 'usage' && !compact">
+          <UsagePanel :visible="active === 'usage' && !compact"
+            @exit="focusPanel(panels.find(p => p.id !== 'usage')?.id ?? 'usage')" />
+        </slot>
         <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="active === 'reminder'" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
         <SymbolPanel v-show="active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" :copy-entry="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />

@@ -2,11 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleHelp,
   Clock3, Cpu, RefreshCw, SquareTerminal, Triangle, X } from 'lucide-vue-next'
-import UsageMark from '../../src/UsageMark.vue'
-import { estimate, kinds, money, number, sampleSessions, total, type Call } from './sample'
+import UsageMark from './UsageMark.vue'
+import { estimate, kinds, money, number, useUsage, dateLabel, time, label, type Preview, type Row, type Sum } from './usage'
+import { desktopMode } from './native'
 
-const props = defineProps<{ visible: boolean, scene: string }>()
-const emit = defineEmits<{ recover: [] }>()
+const props = defineProps<{ visible: boolean, preview?: Preview, scene?: string }>()
+const emit = defineEmits<{ recover: [], exit: [] }>()
 const periods = [{ n: 1, name: '今天' }, { n: 7, name: '近 7 天' }, { n: 30, name: '近 30 天' }, { n: 0, name: '全部' }]
 const period = ref(periods[0])
 const by = ref<'来源' | '模型'>('来源')
@@ -21,40 +22,44 @@ const selected = ref('')
 const list = ref<HTMLElement>()
 const backButton = ref<HTMLButtonElement>()
 const help = ref<HTMLDialogElement>()
-const refreshing = ref(false)
-const refreshed = ref(false)
-const updated = ref('16:00')
+const query = computed(() => ({
+  period: ({ 1: 'Today', 7: 'Week', 30: 'Month' } as Record<number,string>)[period.value.n] ?? 'All',
+  sort: sort.value === '最近使用' ? 'Recent' : sort.value === '费用最高' ? 'Cost' : 'Tokens',
+  source: by.value === '来源' && filter.value || undefined,
+  model: by.value === '模型' && filter.value || undefined
+}))
+const { snapshot, detail: current, loading, refreshing, refreshed, progress, error, refresh: scan, load, clear, complete, resume } = useUsage(props, query, selected)
+const updated = computed(() => props.preview ? demoTime.value : snapshot.value?.status?.as_of ? time(snapshot.value.status.as_of) : '—')
+const demoTime = ref('16:00')
+const confirming = ref(false)
+const clearing = ref(false)
+const cleared = ref(false)
+const empty: Sum = { count: 0, missing: 0, tokens: 0, counts: [0,0,0,0], cost: 0, hit: null }
+const summary = computed(() => snapshot.value?.summary ?? empty)
+const sessions = computed(() => snapshot.value?.sessions ?? [])
+const detail = computed(() => current.value && { ...current.value.row, calls: current.value.calls })
+const status = computed(() => snapshot.value?.status)
+const sources = ['Codex', 'Codex 归档', 'Antigravity', 'Insiders', 'Antigravity CLI']
+const failed = computed(() => sources.filter((_,i) => status.value?.failed[i]).join('、'))
+const emptyTitle = computed(() => {
+  if (props.preview) return '暂无本机会话'
+  if (failed.value || error.value) return '部分来源暂不可用'
+  if (!desktopMode) return '请在桌面版检查本机用量'
+  if (loading.value || refreshing.value) return '正在检查本机会话…'
+  if (status.value?.unsupported) return '当前格式未提供用量'
+  return status.value?.found.some(Boolean) ? '所选时段没有调用' : '未发现本机会话目录'
+})
 let origin: HTMLButtonElement | null = null
 let filterOrigin: HTMLButtonElement | null = null
 let offset = 0
 let timer: number | undefined
 
-const rows = computed(() => sampleSessions(props.scene).filter(s => !period.value.n || s.day < period.value.n))
-const summary = computed(() => total(rows.value.flatMap(s => s.calls)))
 const groups = computed(() => {
-  const map = new Map<string, Call[]>()
-  for (const row of rows.value) for (const call of row.calls) {
-    const key = by.value === '来源' ? row.source : call.model
-    if (!map.has(key)) map.set(key, [])
-    map.get(key)!.push(call)
-  }
-  return Array.from(map, ([name, calls]) => {
-    const sum = total(calls)
-    const share = summary.value.cost ? Math.round(sum.cost * 1000 / summary.value.cost) / 10 : 0
-    return { name, sum, share }
-  }).sort((a,b) => b.sum.cost - a.sum.cost)
+  const map = by.value === '来源' ? snapshot.value?.sources : snapshot.value?.models
+  return Object.entries(map ?? {}).map(([name, sum]) => ({
+    name, sum, share: summary.value.cost ? Math.round(sum.cost * 1000 / summary.value.cost) / 10 : 0
+  })).sort((a,b) => b.sum.cost - a.sum.cost)
 })
-const sessions = computed(() => {
-  const result = rows.value.flatMap(row => {
-    const calls = row.calls.filter(c => !filter.value || filter.value === (by.value === '来源' ? row.source : c.model))
-    return calls.length ? [{...row, calls, sum: total(calls), models: [...new Set(calls.map(c => c.model))] }] : []
-  })
-  if (sort.value === '费用最高') result.sort((a,b) => b.sum.cost - a.sum.cost)
-  if (sort.value === 'Token 最多') result.sort((a,b) => b.sum.tokens - a.sum.tokens)
-  return result
-})
-const detail = computed(() => sessions.value.find(s => s.id === selected.value))
-type Row = typeof sessions.value[number]
 function resetList() {
   filter.value = ''
   selected.value = ''
@@ -66,7 +71,7 @@ watch(() => props.scene, (scene, old) => {
   window.clearTimeout(timer)
   refreshing.value = false
   refreshed.value = false
-  updated.value = '16:00'
+  demoTime.value = '16:00'
   resetList()
 })
 async function pickGroup(name: string, event: MouseEvent) {
@@ -74,6 +79,9 @@ async function pickGroup(name: string, event: MouseEvent) {
   filterOrigin = trigger
   filter.value = filter.value === name ? '' : name
   await nextTick()
+  if (loading.value) await new Promise<void>(resolve => {
+    const stop = watch(loading, busy => { if (!busy) { stop(); resolve() } }, { flush: 'post' })
+  })
   const first = list.value?.querySelector<HTMLButtonElement>('.session')
   if (filter.value && first && first.getBoundingClientRect().bottom > list.value!.getBoundingClientRect().bottom) {
     const clear = list.value!.querySelector<HTMLButtonElement>('.remove-filter')!
@@ -91,8 +99,10 @@ function inspect(row: Row, e: MouseEvent) {
   origin = e.currentTarget as HTMLButtonElement
   offset = list.value!.scrollTop
   selected.value = row.id
-  nextTick(() => backButton.value?.focus({ preventScroll: true }))
 }
+watch(() => detail.value?.id, id => {
+  if (id && props.visible) nextTick(() => backButton.value?.focus({ preventScroll: true }))
+})
 async function back() {
   selected.value = ''
   await nextTick()
@@ -102,24 +112,40 @@ async function back() {
 }
 function escape(e: KeyboardEvent) {
   if (!props.visible || e.isComposing || e.defaultPrevented || e.key !== 'Escape' ||
-      document.querySelector('dialog[open],.overlay,.opacity-popover')) return
+      document.querySelector('dialog[open],.overlay,.opacity-popover,.tab-menu:not([style*="display: none"])')) return
   if (detail.value) void back()
+}
+function reenter() {
+  cleared.value = false
+  resume()
 }
 function refresh() {
   if (refreshing.value) return
-  window.clearTimeout(timer)
+  if (!props.preview) return void scan()
   refreshed.value = false
   refreshing.value = true
   timer = window.setTimeout(() => {
     refreshing.value = false
     if (props.scene === 'failed') emit('recover')
-    nextTick(() => {
-      updated.value = new Date().toTimeString().slice(0,5)
-      refreshed.value = true
-      timer = window.setTimeout(() => { refreshed.value = false }, 1400)
-    })
+    demoTime.value = time(Date.now())
+    complete()
   }, 650)
 }
+async function clearIndex() {
+  if (clearing.value) return
+  clearing.value = true
+  try {
+    await clear()
+    help.value?.close()
+    cleared.value = true
+    resetList()
+    emit('exit')
+  } catch {
+    error.value = '清除未完成，请重试。'
+    help.value?.close()
+  } finally { clearing.value = false }
+}
+watch(() => props.visible, visible => { if (!visible) cleared.value = false })
 onMounted(() => {
   window.addEventListener('keydown', escape)
   short.addEventListener('change', resize)
@@ -133,12 +159,17 @@ onBeforeUnmount(() => {
 
 <template>
   <section v-show="visible" class="pane usage-panel" aria-label="会话用量">
+    <div v-if="cleared" class="empty-state">
+      已清除本机用量索引
+      <button class="secondary-btn" @click="reenter">重新进入</button>
+    </div>
+    <template v-else>
     <div v-show="!detail" class="widget-toolbar">
       <div class="paper bill" role="status">
         <div>
           <b>{{ period.name }} · {{ summary.missing ? '已估算部分' : 'API 费用估算' }}</b>
           <strong>{{ estimate(summary, false) }}</strong>
-          <span>{{ number(summary.tokens) }} Token · {{ summary.count }} 次调用</span>
+          <span>{{ number(summary.tokens) }} Token · {{ number(summary.count) }} 次调用</span>
         </div>
         <div class="hit">
           <div class="ring" aria-hidden="true" :style="{ '--task-ratio': (summary.hit ?? 0) / 100 }"></div>
@@ -156,18 +187,23 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div ref="list" v-show="!detail" class="widget-body">
-      <div v-if="scene === 'failed'" class="notice" role="alert">
-        <span>Antigravity 读取失败，保留上次结果。</span>
+      <p v-if="progress" class="notice" role="status">{{ progress }}，当前为部分结果</p>
+      <div v-if="scene === 'failed' || failed || error" class="notice" role="alert">
+        <span>{{ error || (failed || 'Antigravity') + ' 读取失败，保留上次结果。' }}</span>
         <button class="link-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '重试中' : '重试' }}</button>
       </div>
-      <div v-if="!rows.length" class="empty-state" role="status">
+      <p v-if="status?.pending || status?.invalid" class="notice" role="status">
+        {{ status.pending }} 笔重复候选待核对，{{ status.invalid }} 条记录异常。未确认用量未计入。
+      </p>
+      <p v-if="status?.unsupported && summary.count" class="notice">部分 CLI 记录的当前格式未提供用量。</p>
+      <div v-if="!summary.count" class="empty-state" role="status">
         <UsageMark :size="30"/>
-        <strong>暂无本机会话</strong>
-        <span>在 Codex 或 Antigravity 完成一次会话后刷新。</span>
-        <button class="secondary-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '重新检查' }}</button>
+        <strong>{{ emptyTitle }}</strong>
+        <span v-if="!refreshing">在 Codex 或 Antigravity 完成一次会话后刷新。</span>
+        <button v-if="preview || desktopMode" class="secondary-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '重新检查' }}</button>
       </div>
       <template v-else>
-        <p v-if="summary.missing" role="status" class="notice">{{ summary.missing }} 次调用未定价，仅计入 Token。占比按已估金额计算。</p>
+        <p v-if="summary.missing" role="status" class="notice">{{ summary.missing }} 次调用未定价，仅计入 Token。占比按已估金额计算。{{ summary.unknown ? '普通输入含未拆分缓存。' : '' }}</p>
         <div class="heading">
           <h2 class="section-title">费用分布</h2><small class="hint">点行筛选会话</small>
           <div class="mode" role="group" aria-label="费用分组">
@@ -191,11 +227,11 @@ onBeforeUnmount(() => {
         <button class="token-trigger section-title" :aria-expanded="showTokens" aria-controls="token-detail" @click="tokenChoice = !showTokens">
           Token 构成<ChevronDown :size="14" :class="{ flipped: showTokens }"/>
         </button>
-        <div id="token-detail" v-show="showTokens" class="sheet stats">
+        <div id="token-detail" v-show="showTokens" class="sheet stats" :class="{ large: summary.counts.some(n => n >= 10000000) }">
           <div v-for="(name,i) in kinds" :key="name"><small>{{ name }}</small><strong>{{ number(summary.counts[i]) }}</strong></div>
         </div>
         <div class="heading">
-          <h2 class="section-title">会话 · {{ sessions.length }}</h2>
+          <h2 class="section-title">会话 · {{ snapshot?.count }}</h2>
           <select class="sort-trigger" v-model="sort" aria-label="会话排序">
             <option>最近使用</option><option>费用最高</option><option>Token 最多</option>
           </select>
@@ -203,67 +239,93 @@ onBeforeUnmount(() => {
         <button v-if="filter" class="remove-filter filter-pill is-active" :aria-label="'清除筛选 ' + filter" @click="clearFilter">
           {{ filter }} · {{ by === '模型' ? '仅列该模型的调用' : '仅筛选会话' }}<X :size="13"/>
         </button>
+        <p v-if="!sessions.length && filter" class="notice">没有匹配会话，请清除筛选。</p>
         <div class="sheet" aria-label="会话列表">
           <button class="row session" v-for="s in sessions" :key="s.id" @click="inspect(s, $event)">
             <span class="stack">
-              <span class="row-label">{{ s.source }}{{ s.cli ? ' CLI' : '' }} · {{ s.id }}</span>
-              <small>{{ s.day ? s.dateLabel : s.time }} · {{ s.models.length > 1 ? s.models.length + ' 个模型' : s.models[0] }}</small>
+              <span class="row-label">{{ label(s) }}</span>
+              <small>{{ dateLabel(s) === '今天' ? s.time ?? time(s.at) : dateLabel(s) }} · {{ s.models.length > 1 ? s.models.length + ' 个模型' : s.models[0] }}</small>
             </span>
-            <span class="stack right"><strong>{{ s.sum.missing === s.calls.length ? '未定价' : estimate(s.sum) }}</strong>
+            <span class="stack right"><strong>{{ s.sum.missing === s.sum.count ? '未定价' : estimate(s.sum) }}</strong>
               <small>{{ number(s.sum.tokens) }} Token</small>
             </span>
             <ChevronRight :size="15"/>
           </button>
         </div>
+        <button v-if="snapshot?.next != null" class="link-btn" :disabled="loading" @click="load(true)">更多会话</button>
       </template>
-      <small class="updated" role="status"><Clock3 :size="13"/>模拟数据 · {{ refreshing ? '正在刷新…' : updated + ' 更新' }}</small>
+      <small class="updated" role="status"><Clock3 :size="13"/>{{ preview ? '模拟数据 · ' : '' }}{{ refreshing ? '正在刷新…' : updated + ' 更新' }}</small>
     </div>
 
     <template v-if="detail">
       <div class="widget-toolbar">
         <div class="heading">
           <button class="back" ref="backButton" @click="back"><ArrowLeft :size="16"/>返回</button>
-          <h2>{{ detail.source }}{{ detail.cli ? ' CLI' : '' }} · {{ detail.id }}</h2>
+          <h2>{{ label(detail) }}</h2>
           <button class="icon-btn" aria-label="计价说明" title="计价说明" aria-haspopup="dialog" @click="help?.showModal()"><CircleHelp :size="16"/></button>
         </div>
       </div>
       <div class="widget-body detail">
+        <div v-if="failed || error" class="notice" role="alert">
+          <span>{{ error || failed + ' 读取失败，保留上次结果。' }}</span>
+          <button class="link-btn" :disabled="refreshing" @click="refresh">重试</button>
+        </div>
         <div class="paper bill">
           <div>
-            <b>{{ detail.dateLabel }} {{ detail.time }} · {{ by === '模型' && filter ? '所选模型' : '会话' }}估算</b>
+            <b>{{ dateLabel(detail) }} {{ detail.time ?? time(detail.at) }} · {{ by === '模型' && filter ? '所选模型' : '会话' }}估算</b>
             <strong>{{ estimate(detail.sum) }}</strong>
-            <span>{{ number(detail.sum.tokens) }} Token · {{ detail.calls.length }} 次调用</span>
+            <span>{{ number(detail.sum.tokens) }} Token · {{ detail.sum.count }} 次调用</span>
           </div>
         </div>
         <div class="heading"><h2 class="section-title">按调用核对</h2><small>单价为美元 / 百万 Token</small></div>
         <article class="sheet" v-for="(c,k) in detail.calls" :key="k">
           <header class="call-head"><strong>{{ c.model }}</strong><strong>{{ c.cost === null ? '未定价' : money(c.cost) }}</strong></header>
-          <p v-if="c.cost === null" class="missing">没有匹配的模型价格，以下用量未计入金额。</p>
-          <small v-else class="rate">{{ c.long ? '长上下文' : '标准价' }} · 输入共 {{ number(c.counts[0]+c.counts[1]+c.counts[2]) }} Token
-            <span v-if="c.long">，超过 272,000，整次采用长上下文费率</span>
+          <small v-if="c.at" class="rate">{{ new Date(c.at).toLocaleString('zh-CN') }} · {{ c.basis }}
+            <span v-if="c.priced_as && c.priced_as !== c.model"> · 按 {{ c.priced_as }}</span>
+            <span v-if="c.reasoning"> · 含推理 {{ number(c.reasoning) }}</span>
+          </small>
+          <p v-if="c.cost === null" class="missing">{{ c.unknown ? '缓存拆分不完整，输入含未拆分部分' : '没有匹配的模型或分项价格' }}，以下用量未计入金额。</p>
+          <small v-if="c.cost != null" class="rate">{{ c.above ? '长上下文' : '标准价' }} · 输入共 {{ number(c.counts[0]+c.counts[1]+c.counts[2]) }} Token
+            <span v-if="c.above">，超过 {{ number(c.above) }}，整次采用长上下文费率</span>
+            <span v-if="c.counts[2]"> · 按短时缓存写入估算</span>
           </small>
           <table>
             <thead><tr><th>项目</th><th>Token</th><th>单价</th><th>金额</th></tr></thead>
             <tbody>
               <tr v-for="(name,i) in kinds" :key="name">
-                <th scope="row">{{ name }}</th><td>{{ number(c.counts[i]) }}</td><td>{{ c.prices[i] ?? '—' }}</td>
-                <td>{{ c.prices[i] == null ? '—' : money(c.counts[i] * c.prices[i]!) }}</td>
+                <th scope="row">{{ name }}</th><td>{{ number(c.counts[i]) }}</td><td>{{ c.prices[i] == null ? '—' : c.prices[i]! / 1000 }}</td>
+                <td>{{ c.prices[i] == null || c.parts[i] == null ? '—' : money(c.parts[i]!) }}</td>
               </tr>
             </tbody>
           </table>
         </article>
-        <small class="updated">示例价表 2026-12-17 · 仅供估算</small>
+        <button v-if="current?.next != null" class="link-btn" :disabled="loading" @click="load(true)">更多调用</button>
+        <small class="updated">{{ preview ? '示例' : '' }}价表 {{ snapshot?.price_version }} · 仅供估算</small>
       </div>
     </template>
-    <dialog ref="help" class="panel-menu" aria-label="计价说明">
+    </template>
+    <dialog @close="confirming = false" ref="help" class="panel-menu" aria-label="计价说明">
       <header class="drawer-header">
         <h2>计价说明</h2>
         <button class="icon-btn" autofocus aria-label="关闭计价说明" @click="help?.close()"><X :size="16"/></button>
       </header>
       <p>按公开 API 单价折算为美元。订阅实际扣费和剩余额度请查看服务商账单。</p>
       <p>每次调用的普通输入、缓存读写、输出分别计费后相加。输出已包含推理用量。缓存命中率为缓存读取占总输入的比例。</p>
-      <p>本例的 GPT-6.3 Astra 单次总输入超过 272,000 Token 时，整次采用长上下文价格。缺少价格时只计 Token。</p>
-      <small>示例价表 2026-12-17 · 金额汇总后取三位小数</small>
+      <p>GPT-6.3 Astra 单次总输入超过 272,000 Token 时，整次采用长上下文价格。缺少价格时只计 Token。</p>
+      <small>{{ preview ? '示例' : '' }}价表 {{ snapshot?.price_version }} · 按当前 Standard 文本费率估算，金额汇总后取三位小数。缓存写按标准短时价，未计独立工具费。命中率仅含缓存可拆分的调用。</small>
+      <template v-if="desktopMode">
+        <p>仅在本机读取用量元数据。索引独立于小贴士数据目录，清除不会改动原始会话。</p>
+        <small v-for="(name,i) in sources" :key="name" class="source-state">{{ name }} · {{ status?.failed[i] ? '读取失败' : status?.found[i] ? '已发现' : '未发现目录' }}</small>
+        <div v-if="!confirming" class="actions">
+          <button class="link-btn" :disabled="refreshing" @click="help?.close(); scan('rebuild')">重新索引</button>
+          <button class="link-btn" @click="confirming = true">清除本机索引</button>
+        </div>
+        <div v-else>
+          <p>清除后将退出用量页，下次进入时重新扫描。</p>
+          <div class="actions"><button class="link-btn" :disabled="clearing" @click="confirming = false">取消</button>
+            <button class="secondary-btn" :disabled="clearing" @click="clearIndex">确认清除</button></div>
+        </div>
+      </template>
     </dialog>
   </section>
 </template>
@@ -312,6 +374,8 @@ onBeforeUnmount(() => {
 .usage-panel .token-trigger { display:flex; align-items:center; align-self:flex-start; gap:5px; min-height:27px; padding:0; border:none; color:var(--accent-primary); background:none; cursor:pointer }
 .flipped { transform:rotate(180deg) }
 .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:12px 0; text-align:center }
+.stats.large { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:10px }
+.stats.large > div:nth-child(3) { border-left:none }
 .stats > div + div { border-left:1px solid var(--border-subtle) }
 .stats strong { display:block; font-size:13px; margin-top:3px; overflow-wrap:anywhere }
 .remove-filter { align-self:flex-start; white-space:normal; overflow-wrap:anywhere }
@@ -332,6 +396,9 @@ onBeforeUnmount(() => {
 .detail tbody tr { border-top:1px solid var(--border-subtle) }
 .detail th:first-child { text-align:left }
 .detail thead { color:var(--sub) }
+.panel-menu { overflow-y:auto; max-height:90vh }
+.source-state { display:block }
+.actions { display:flex; justify-content:space-between; margin-top:12px }
 .panel-menu p { margin:12px 0; line-height:1.65 }
 @media (height <= 600px) {
   .usage-panel .widget-toolbar { padding-bottom:6px; gap:6px }

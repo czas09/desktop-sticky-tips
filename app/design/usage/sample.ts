@@ -1,4 +1,5 @@
-// 演示时钟固定在 12 月 17 日。仅使用可复算的合成调用，金额保留到微美元。
+import type { Preview, Query, Sum } from '../../src/usage'
+// 演示时钟固定在 12 月 17 日。仅使用可复算的合成调用，金额使用纳美元。
 const rates = {
   'GPT-6.3 Astra': [8, .4, 10, 40],
   'Gemini 4 Neon': [3, .15, null, 15],
@@ -12,7 +13,7 @@ function quote([model, input, read, write, output]: Request) {
   const long = model === 'GPT-6.3 Astra' && prompt > 272000
   const prices = long ? [16, .8, 20, 60] : rates[model]
   const counts = [input, read, write, output]
-  const cost = counts.reduce((sum,n,i) => sum + Math.round(n * (prices[i] ?? 0)), 0)
+  const cost = counts.reduce((sum,n,i) => sum + Math.round(n * (prices[i] ?? 0) * 1000), 0)
   return { model: String(model), counts, prices: [...prices], long, cost: write && prices[2] === null ? null : cost }
 }
 function session(id: string, day: number, time: string, requests: Request[], cli = false) {
@@ -60,12 +61,34 @@ export function total(calls: Call[]) {
   return { counts, tokens: prompt + counts[3], cost, missing, hit, count: calls.length }
 }
 
-export const number = (n: number) => n.toLocaleString('en-US')
-export function money(micro: number) {
-  return micro > 0 && micro < 1000 ? '< $0.001' : '$' + (micro/1e6).toFixed(3)
+
+export function preview(scene: string): Preview {
+  function get(q: Query) {
+    const days = ({ Today: 1, Week: 7, Month: 30 } as Record<string, number>)[q.period]
+    const rows = sampleSessions(scene).filter(s => !days || s.day < days)
+    const summary = total(rows.flatMap(s => s.calls))
+    function group(source: boolean) {
+      const map: Record<string, Call[]> = {}
+      for (const row of rows) for (const call of row.calls) {
+        const key = source ? row.source : call.model
+        ;(map[key] ??= []).push(call)
+      }
+      return Object.fromEntries(Object.entries(map).map(([k,v]) => [k, total(v)])) as Record<string, Sum>
+    }
+    const sessions = rows.flatMap(row => {
+      const calls = row.calls.filter(c => (!q.source || row.source === q.source) && (!q.model || c.model === q.model))
+      return calls.length ? [{ ...row, calls, channel: row.cli ? 'CLI' : '', at: 0,
+        sum: total(calls), models: [...new Set(calls.map(c => c.model))] }] : []
+    })
+    if (q.sort === 'Cost') sessions.sort((a,b) => b.sum.cost - a.sum.cost)
+    if (q.sort === 'Tokens') sessions.sort((a,b) => b.sum.tokens - a.sum.tokens)
+    return { summary, sessions, count: sessions.length, next: null, revision: 1, price_version: '2026-12-21',
+      sources: group(true), models: group(false) }
+  }
+  return { snapshot: get, session(q, id) {
+    const row = get(q).sessions.find(s => s.id === id)
+    return row ? { row, next: null, calls: row.calls.map(c => ({ ...c, above: c.long ? 272000 : 0,
+      prices: c.prices.map(p => p == null ? null : p * 1000),
+      parts: c.prices.map((p,i) => p == null ? null : p * 1000 * c.counts[i]) })) } : null
+  } }
 }
-export function estimate(t: ReturnType<typeof total>, labelMissing = true) {
-  if (!t.count || t.count === t.missing) return '—'
-  return (t.missing && labelMissing ? '已估 ' : '') + money(t.cost)
-}
-export const kinds = ['普通输入', '缓存读取', '缓存写入', '输出']

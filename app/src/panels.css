@@ -233,7 +233,7 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
   .alarm-list .alarm-card { padding:8px 10px }
 }
 @media (height<=480px) {
-  .tab-menu .panel-option { min-height:34px }
+  .tab-menu .panel-option { min-height:31px; padding-block:2px }
   .full-window .paper { padding:5px 10px }
   .paper strong { display:inline; font-size:18px; margin-left:8px }
   .ring,.widget-footer:not(:has(.link-btn)) { display:none }

@@ -278,6 +278,7 @@ fn show(window: &WebviewWindow) -> Result<(), String> {
     if window.is_minimized().map_err(|_| "无法读取窗口状态。")? {
         window.unminimize().map_err(|_| "无法还原小贴士窗口。")?;
     }
+    crate::usage::visibility(window.app_handle(), true);
     window
         .set_focus()
         .map_err(|_| "无法聚焦小贴士窗口。".into())
@@ -285,6 +286,7 @@ fn show(window: &WebviewWindow) -> Result<(), String> {
 
 fn hide(window: &WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|_| "无法隐藏小贴士窗口。")?;
+    crate::usage::visibility(window.app_handle(), false);
     #[cfg(windows)]
     native::hold_open(window)?;
     Ok(())
@@ -426,6 +428,7 @@ mod native {
     // The subclass and synchronous Tauri commands run on the main window's UI thread.
     // Copy the state before window APIs that can dispatch messages synchronously.
     thread_local! {
+        static APP: std::cell::OnceCell<tauri::AppHandle> = const { std::cell::OnceCell::new() };
         static DOCK: Cell<Dock> = const { Cell::new(Dock::new()) };
         static FULL_SIZE: Cell<Option<LogicalSize<f64>>> = const { Cell::new(None) };
     }
@@ -449,6 +452,8 @@ mod native {
 
     pub(super) fn install(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
         let hwnd = window.hwnd()?.0;
+        use tauri::Manager;
+        APP.with(|app| { let _ = app.set(window.app_handle().clone()); });
         let fix_caption = needs_caption_fix(OsVersion::current(), windows_version::is_server());
         // SAFETY: The owning thread passes a boolean by value for subsequent style changes.
         if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), TIMER_ID, fix_caption as usize) }
@@ -584,6 +589,10 @@ mod native {
             stop_timer(hwnd);
         }
         DOCK.set(dock);
+        if window.is_visible().unwrap_or(false) {
+            use tauri::Manager;
+            crate::usage::visibility(window.app_handle(), !dock.collapsed);
+        }
         Ok(())
     }
 
@@ -682,6 +691,13 @@ mod native {
                 refresh_region(hwnd, dock.collapsed, dock.edge);
             }
             _ => return result,
+        }
+        if DOCK.get().collapsed != dock.collapsed {
+            APP.with(|app| {
+                if let Some(app) = app.get() {
+                    crate::usage::visibility(app, !dock.collapsed);
+                }
+            });
         }
         DOCK.set(dock);
         result

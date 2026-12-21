@@ -1,0 +1,427 @@
+use super::*;
+use index::{Index, Roots};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::{fs, path::Path, time::Instant};
+fn usage(n: u64) -> Value {
+    json!({"input_tokens":n,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":n,"reasoning_output_tokens":n})
+}
+fn event(kind: &str, p: Value, sec: u32) -> String {
+    json!({"timestamp":format!("2026-12-17T12:00:{sec:02}Z"),"type":kind,"payload":p}).to_string()
+        + "\n"
+}
+fn meta(id: &str) -> String {
+    event(
+        "session_meta",
+        json!({"id":id,"base_instructions":"PRIVATE_NOTE"}),
+        0,
+    )
+}
+fn turn(id: &str) -> String {
+    event(
+        "turn_context",
+        json!({"model":"gpt-6.3-astra","turn_id":id}),
+        1,
+    )
+}
+fn response(id: &str, n: u64, total: u64, sec: u32) -> String {
+    event(
+        "token_usage_record",
+        json!({"response_id":id,"usage":usage(n),"thread_token_usage":usage(total)}),
+        sec,
+    )
+}
+fn count(n: u64, total: u64) -> String {
+    event(
+        "event_msg",
+        json!({"type":"token_count","info":{"last_token_usage":usage(n),"total_token_usage":usage(total)}}),
+        3,
+    )
+}
+fn parse(s: String) -> Batch {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("log");
+    fs::write(&p, s).unwrap();
+    let mut data = Batch::default();
+    codex::read(&p, &Keys(vec![42; 32]), &mut data).unwrap();
+    data
+}
+#[test]
+fn pairing_replay_revision_reset() {
+    for pair in [
+        response("x", 10, 10, 2) + &count(10, 10),
+        count(10, 10) + &response("x", 10, 10, 2),
+    ] {
+        let b = parse(
+            meta("a")
+                + &turn("t")
+                + &pair
+                + &count(10, 10)
+                + &response("y", 10, 20, 4)
+                + &count(10, 20)
+                + &response("x", 12, 12, 5)
+                + &response("x", 13, 13, 5),
+        );
+        assert_eq!(b.calls.len(), 2);
+        assert_eq!(b.calls[0].counts, [12, 0, 0, 12]);
+        assert!(b.calls[0].at < b.calls[0].updated);
+        assert_eq!(b.invalid, 1);
+    }
+    let old = event(
+        "event_msg",
+        json!({"type":"token_count","info":{"total_token_usage":usage(4)}}),
+        4,
+    );
+    let b = parse(
+        meta("a")
+            + &old
+            + &count(0, 6)
+            + &count(1, 7)
+            + &count(1, 7)
+            + &count(3, 3)
+            + &count(10, 10),
+    );
+    assert_eq!(b.calls.len(), 4);
+    assert_eq!(b.calls[0].basis, "首次累计推算");
+    assert_eq!(b.calls[0].reasoning, Some(4));
+}
+#[test]
+fn compaction_and_delayed_model() {
+    let compact = |id: &str| {
+        event(
+            "compacted",
+            json!({"compaction_response_id":id,"latest_token_usage_record":{"response_id":"cmp","usage":usage(2),"thread_token_usage":usage(2)}}),
+            2,
+        )
+    };
+    let b = parse(
+        meta("a")
+            + &turn("t")
+            + &compact("wrong")
+            + &compact("cmp")
+            + &response("cmp", 2, 2, 2)
+            + &response("x", 1, 3, 3)
+            + &count(1, 1)
+            + &event("turn_context", json!({"turn_id":"u","model":"other"}), 4)
+            + &event(
+                "token_usage_record",
+                json!({"turn_id":"t","response_id":"late","usage":usage(3)}),
+                5,
+            ),
+    );
+    assert_eq!(b.calls.len(), 3);
+    assert_eq!(b.calls[2].model, "gpt-6.3-astra");
+    assert_eq!(b.calls[0].basis, "上下文压缩");
+}
+#[test]
+fn fork_prefix_only() {
+    let a = parse(meta("a") + &turn("x") + &count(1, 1));
+    let b = parse(
+        event("session_meta", json!({"id":"b","forked_from_id":"a"}), 0)
+            + &turn("x")
+            + &count(1, 1)
+            + &turn("y")
+            + &count(2, 3),
+    );
+    assert_eq!(
+        Report::build([&b].into_iter(), Status::default())
+            .status
+            .pending,
+        2
+    );
+    let r = Report::build([&a, &b].into_iter(), Status::default());
+    assert_eq!(r.sessions[&b.session].len(), 1);
+    assert_eq!(r.sessions[&b.session][0].call.counts[0], 2);
+}
+fn setup(root: &Path) -> (Index, Roots) {
+    let roots = Roots {
+        codex: root.join("codex"),
+        gemini: root.join("gemini"),
+    };
+    fs::create_dir_all(roots.codex.join("sessions")).unwrap();
+    (Index::open(&root.join("index.sqlite3")).unwrap(), roots)
+}
+fn scan(i: &mut Index, r: &Roots, rebuild: bool) -> Report {
+    i.scan(r, rebuild, || true, |_, _| {}).unwrap();
+    i.report()
+}
+fn db(path: &Path) -> Connection {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let c = Connection::open(path).unwrap();
+    c.execute_batch(
+        "PRAGMA journal_mode=WAL; CREATE TABLE gen_metadata(idx INTEGER,data BLOB);
+    CREATE TABLE steps(idx INTEGER,metadata BLOB);
+    INSERT INTO gen_metadata VALUES(0,x'0a109a010d67656d696e692d342d6e656f6e');
+    INSERT INTO gen_metadata VALUES(1,x'0a10aa010d67656d696e692d342d6e656f6e');
+    INSERT INTO steps VALUES (0,x'0a0208014a0b10011802200328045a0178');
+    INSERT INTO steps VALUES (1,x'0a0208024a0b10051802200328045a0178a201021801');
+    INSERT INTO steps VALUES (2,x'ff');",
+    )
+    .unwrap();
+    c
+}
+#[test]
+fn wal_channels_and_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut i, r) = setup(tmp.path());
+    let folder = r.gemini.join("antigravity/conversations");
+    let c = db(&folder.join("a.db"));
+    let _other = db(&folder.join("b.db"));
+    let _insiders = db(&r.gemini.join("antigravity-insiders/conversations/a.db"));
+    let report = scan(&mut i, &r, false);
+    assert_eq!(report.sessions.len(), 2);
+    for list in report.sessions.values() {
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].call.counts, [5, 4, 3, 2]);
+        assert_eq!(list[0].call.model, "gemini-4-neon");
+    }
+    c.execute_batch("INSERT INTO steps VALUES(3,x'0a0208034a0410011802');")
+        .unwrap();
+    let updated = scan(&mut i, &r, false);
+    assert_eq!(updated.status.total, 1);
+    assert_eq!(updated.sessions.values().map(Vec::len).sum::<usize>(), 3);
+    let cli = r
+        .gemini
+        .join("antigravity-cli/brain/a/.system_generated/logs");
+    fs::create_dir_all(&cli).unwrap();
+    let row = |n| {
+        json!({"step_index":0,"created_at":"2026-12-17T00:00:00Z","source":"MODEL","input_tokens":n,"cache_read_tokens":20,"output_tokens":2}).to_string()+"\n"
+    };
+    fs::write(cli.join("transcript_full.jsonl"), row(3) + &row(6)).unwrap();
+    let get = |r: Report| {
+        r.sessions
+            .into_values()
+            .flatten()
+            .find(|v| v.channel == Channel::Cli)
+            .unwrap()
+            .call
+    };
+    let call = get(scan(&mut i, &r, false));
+    assert_eq!(call.counts, [6, 20, 0, 2]);
+    assert_eq!(call.model, "未识别的模型");
+    let _db = db(&r.gemini.join("antigravity-cli/conversations/a.db"));
+    assert_eq!(get(scan(&mut i, &r, false)).model, "gemini-4-neon");
+}
+#[test]
+fn restart_rewrite_archive_and_redaction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut i, r) = setup(tmp.path());
+    let p = r.codex.join("sessions/rollout-SECRET.jsonl");
+    let z = p.with_extension("jsonl.zst");
+    let s = meta("PRIVATE_ID") + &turn("t") + &response("SECRET_RESPONSE", 1, 1, 2);
+    fs::write(&p, &s).unwrap();
+    fs::write(&z, zstd::encode_all(s.as_bytes(), 1).unwrap()).unwrap();
+    let first = scan(&mut i, &r, false);
+    assert_eq!(first.status.total, 1);
+    assert_eq!(first.sessions.len(), 1);
+    drop(i);
+    let raw = fs::read(tmp.path().join("index.sqlite3")).unwrap();
+    for marker in ["SECRET", "PRIVATE"] {
+        assert!(!String::from_utf8_lossy(&raw).contains(marker))
+    }
+    let (mut i, r) = setup(tmp.path());
+    assert_eq!(scan(&mut i, &r, false).status.total, 0);
+    fs::remove_file(&p).unwrap();
+    assert_eq!(scan(&mut i, &r, false).sessions.len(), 1);
+    fs::write(&z, [1, 2, 3]).unwrap();
+    assert_eq!(scan(&mut i, &r, false).status.failed[0], 1);
+    assert_eq!(i.report().sessions.len(), 1);
+    fs::remove_file(z).unwrap();
+    let archive = r.codex.join("archived_sessions");
+    fs::create_dir(&archive).unwrap();
+    let a = archive.join("rollout-b.jsonl");
+    fs::write(&a, &s).unwrap();
+    let stable = scan(&mut i, &r, false);
+    assert_eq!(stable.sessions.len(), 1);
+    fs::write(&a, s.clone() + "{\"type\":").unwrap();
+    assert_eq!(scan(&mut i, &r, false).status.failed[1], 1);
+    fs::write(&a, s + &response("y", 1, 2, 3)).unwrap();
+    for rebuild in [false, true] {
+        assert_eq!(
+            scan(&mut i, &r, rebuild)
+                .sessions
+                .values()
+                .next()
+                .unwrap()
+                .len(),
+            2
+        )
+    }
+    fs::remove_file(a).unwrap();
+    assert!(scan(&mut i, &r, false).sessions.is_empty());
+}
+#[test]
+#[ignore = "本机只读验收，使用临时索引"]
+fn local_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut i, _) = setup(tmp.path());
+    let r = Roots::local().unwrap();
+    let start = Instant::now();
+    let report = scan(&mut i, &r, false);
+    println!(
+        "elapsed {:?} failed {:?} issues {} pending {}",
+        start.elapsed(),
+        report.status.failed,
+        report.status.invalid,
+        report.status.pending
+    );
+    for ch in [Channel::Codex, Channel::Desktop] {
+        assert!(report.sessions.values().flatten().any(|i| i.channel == ch))
+    }
+    drop(i);
+    let start = Instant::now();
+    let (mut i, _) = setup(tmp.path());
+    let _ = i.report();
+    println!("warm {:?}", start.elapsed());
+    println!("changed {}", scan(&mut i, &r, false).status.total);
+}
+#[test]
+#[ignore = "1500 文件性能验收"]
+fn benchmark() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut i, r) = setup(tmp.path());
+    for n in 0..1500 {
+        let p = r.codex.join(format!("sessions/rollout-{n}.jsonl.zst"));
+        let s = meta(&format!("s{n}")) + &turn("t") + &response("r", 1, 1, 2);
+        fs::write(p, zstd::encode_all(s.as_bytes(), 1).unwrap()).unwrap();
+    }
+    let start = Instant::now();
+    let report = scan(&mut i, &r, false);
+    println!("cold {:?}", start.elapsed());
+    assert_eq!(report.sessions.len(), 1500);
+    drop(i);
+    let start = Instant::now();
+    let (mut i, r) = setup(tmp.path());
+    let report = i.report();
+    let page = report.snapshot(
+        serde_json::from_value(json!({"period":"All","limit":101})).unwrap(),
+        1,
+    );
+    let page = serde_json::to_value(page).unwrap();
+    assert_eq!(page["sessions"].as_array().unwrap().len(), 100);
+    println!("warm {:?}", start.elapsed());
+    let start = Instant::now();
+    assert_eq!(scan(&mut i, &r, false).status.total, 0);
+    println!("unchanged {:?}", start.elapsed());
+    let p = r.codex.join("sessions/rollout-1.jsonl");
+    fs::write(p, meta("s1") + &turn("t") + &response("r", 2, 2, 2)).unwrap();
+    let start = Instant::now();
+    assert_eq!(scan(&mut i, &r, false).status.total, 1);
+    println!("changed {:?}", start.elapsed());
+}
+
+#[test]
+fn period_model_paging_and_privacy() {
+    use chrono::Local;
+    let mut b = parse(
+        meta("PRIVATE_THREAD")
+            + &turn("PRIVATE_TURN")
+            + &response("PRIVATE_RESPONSE", 1, 1, 2)
+            + &response("y", 2, 3, 3)
+            + &response("z", 3, 6, 4),
+    );
+    let today = Local::now()
+        .date_naive()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_local_timezone(Local)
+        .earliest()
+        .unwrap();
+    b.calls[0].at = (today - chrono::Days::new(7)).timestamp_micros();
+    b.calls[1].at = (today - chrono::Days::new(6)).timestamp_micros();
+    b.calls[2].at = today.timestamp_micros();
+    b.calls[2].model = "gemini-4-neon".into();
+    let r = Report::build([&b].into_iter(), Status::default());
+    let query = || {
+        serde_json::from_value(json!({"period":"Week","model":"gemini-4-neon","revision":7}))
+            .unwrap()
+    };
+    let page = serde_json::to_value(r.snapshot(query(), 7)).unwrap();
+    assert_eq!(page["summary"]["count"], 2);
+    assert_eq!(page["sessions"][0]["sum"]["count"], 1);
+    let detail = serde_json::to_value(r.detail(query(), &b.session).unwrap()).unwrap();
+    assert_eq!(detail["row"]["sum"], page["sessions"][0]["sum"]);
+    assert!(!detail.to_string().contains("PRIVATE"));
+    assert!(!page.to_string().contains("PRIVATE"));
+    assert!(Usage::default().current(&query()).is_err());
+}
+#[test]
+fn locks_and_missing_cli_tokens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut i, r) = setup(tmp.path());
+    let path = r.gemini.join("antigravity/conversations/a.db");
+    let c = db(&path);
+    c.execute_batch("PRAGMA journal_mode=DELETE;").unwrap();
+    assert_eq!(scan(&mut i, &r, false).sessions.len(), 1);
+    c.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+    let busy = scan(&mut i, &r, true);
+    assert_eq!(busy.status.failed[2], 1);
+    assert_eq!(busy.sessions.len(), 1);
+    c.execute_batch("ROLLBACK;").unwrap();
+    let cli = r
+        .gemini
+        .join("antigravity-cli/brain/a/.system_generated/logs");
+    fs::create_dir_all(&cli).unwrap();
+    fs::write(
+        cli.join("transcript_full.jsonl"),
+        json!({"source":"MODEL","step_index":0}).to_string(),
+    )
+    .unwrap();
+    let ok = scan(&mut i, &r, true);
+    assert_eq!(ok.status.failed, [0; 5]);
+    assert_eq!(ok.status.unsupported, 1);
+}
+#[test]
+fn explicit_cache_fields_and_boundaries() {
+    let mut r = usage(12);
+    r["cached_input_tokens"] = json!(5);
+    r["cache_write_input_tokens"] = json!(4);
+    let mut b = parse(
+        meta("a")
+            + &turn("t")
+            + &event(
+                "token_usage_record",
+                json!({"response_id":"x","usage":r}),
+                2,
+            ),
+    );
+    assert_eq!(b.calls[0].counts, [3, 5, 4, 12]);
+    r["cached_input_tokens"] = json!(9);
+    b = parse(
+        meta("a")
+            + &turn("t")
+            + &event(
+                "token_usage_record",
+                json!({"response_id":"x","usage":r}),
+                2,
+            ),
+    );
+    assert_eq!(b.invalid, 1);
+    assert!(b.calls.is_empty());
+    let b = parse(
+        meta("a")
+            + &turn("t")
+            + &response("x", 3, 20, 2)
+            + &event("event_msg", json!({"type":"user_message"}), 3)
+            + &count(3, 3),
+    );
+    assert_eq!(b.calls.len(), 2);
+}
+
+#[test]
+fn segmented_history_and_out_of_order_checks() {
+    let old = parse(meta("a") + &turn("t") + &count(3, 3));
+    let new = parse(meta("a") + &turn("t") + &response("x", 3, 3, 2));
+    let r = Report::build([&old, &new].into_iter(), Status::default());
+    assert_eq!(r.sessions[&old.session].len(), 1);
+    let delayed = parse(
+        meta("a")
+            + &turn("t")
+            + &response("a", 3, 3, 2)
+            + &response("b", 4, 7, 3)
+            + &count(4, 7)
+            + &count(3, 3)
+            + &count(5, 12),
+    );
+    assert_eq!(delayed.calls.len(), 3);
+}

@@ -34,7 +34,7 @@ def exercise(page):
         }""")
 
     page.goto((DEMO / 'preview.html').as_uri())
-    expect(frame.get_by_role('tab')).to_have_count(9)
+    expect(frame.get_by_role('tab')).to_have_count(10)
     expect(frame.locator('.tasks .progress')).to_contain_text('清单进度')
     expect(button('管理分组')).to_have_count(0)
     page.goto((DEMO / 'todo-preview.html').as_uri())
