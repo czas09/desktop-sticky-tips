@@ -55,10 +55,14 @@ export const readLatest = async () => {
   const raw = await invoke<Raw>('load_data')
   return raw.uid === uid && raw.seq !== sequence ? raw : null
 }
-export async function onChanges(fn: () => void, warn: () => void) {
-  const changes = await listen('data-changed', fn)
+export async function onChanges(fn: () => void, warn: () => void, visible: (shown:boolean) => void) {
+  const changes = await listen<{ uid: string, seq: number | null }>('data-changed', ({ payload }) => {
+    if (payload?.uid === uid && payload.seq === sequence) return
+    fn()
+  })
   const errors = await listen('schedule-error', warn)
-  return () => { changes(); errors() }
+  const visibility = await listen<boolean>('workspace-visible', event => visible(event.payload))
+  return () => { changes(); errors(); visibility() }
 }
 export const save = async (data: AppData) => {
   if (!desktop) return localStorage.setItem(previewKey, JSON.stringify(data))

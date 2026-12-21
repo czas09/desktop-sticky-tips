@@ -107,7 +107,7 @@ function forget(id:string) {
   if (selected.value===id) selected.value=''
   values.delete(id)
 }
-watch(()=> props.items.map(row=>[row.id,'content' in row ? row.content : ''] as const), (rows,old) => {
+if (props.kind === 'prompt') watch(()=> props.items.map(row=>[row.id,'content' in row ? row.content : ''] as const), (rows,old) => {
   const current = new Map(rows)
   for (const [id,body] of old) if (current.get(id)!==body) forget(id)
 })
@@ -150,7 +150,7 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
           </button>
           <button :title="'在'+section.name+'新建'" :aria-label="'在'+section.name+'新建'" @click="emit('create',section.name)"><Plus :size="16"/></button>
         </h2>
-        <SortedGroup v-show="!folded.includes(section.name)" @move="(from,to)=>moveItem(items,section.items,from,to)">
+        <SortedGroup v-if="!folded.includes(section.name)" @move="(from,to)=>moveItem(items,section.items,from,to)">
           <article v-for="item in section.items" :id="cardId(item.id)" :key="item.id" class="copy-card sortable-item"
             :class="{ 'is-copied': copied.has(item.id) }" :data-pin="String(item.pinned)">
             <div class="entry-head">

@@ -50,6 +50,8 @@ def smoke(page):
     def click(name):
         page.get_by_role('button', name=name, exact=True).click()
 
+    # 提醒页首次打开才订阅，切换数据目录时仍须注销旧库的监听。
+    page.get_by_role('tab', name='提醒', exact=True).click()
     click('设置')
     dialog = page.get_by_role('dialog', name='窗口设置')
     expect(dialog.get_by_role('button', name='常规')).to_be_focused()

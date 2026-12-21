@@ -8,6 +8,7 @@ import UsageMark from './UsageMark.vue'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
+import type { SymbolEntry } from './symbols'
 import LaunchPanel from './LaunchPanel.vue'
 import UsagePanel from './UsagePanel.vue'
 import GitPanel from './GitPanel.vue'
@@ -32,6 +33,9 @@ const copyPanels = new Map<CopyPanelKind, InstanceType<typeof CopyPanel>>()
 const variable = ref('')
 const bodyInput = ref<HTMLTextAreaElement>()
 const compact = ref(innerHeight < 100)
+const shown = ref(true)
+const pageVisible = ref(!document.hidden)
+const workspaceVisible = computed(() => shown.value && pageVisible.value && !compact.value)
 const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
 const ready = ref(false)
 const loadError = ref('')
@@ -53,6 +57,12 @@ let writeQueue = Promise.resolve()
 const night = matchMedia('(prefers-color-scheme: dark)')
 const panels = computed(() => tabSettings(data.value.settings.tabs)
   .filter(tab => tab.visible).map(tab => allPanels.find(panel => panel.id === tab.id)!))
+// 首次进入才创建正文，切页保留草稿、筛选和滚动位置。换库后按新库重新开始。
+const visited = ref(new Set<Panel>())
+watch([ready, active, () => data.value.settings.dataDir], ([loaded, id, dir], [, , previous]) => {
+  if (dir !== previous) visited.value.clear()
+  if (loaded) visited.value.add(id)
+})
 watch(panels, list => {
   if (!list.some(panel => panel.id === active.value)) switchPanel(list[0].id)
 })
@@ -149,17 +159,49 @@ async function initialize() {
     if (desktopMode || !snapshot.data) await enqueueSave()
   } catch (error) { loadError.value = String(error) }
 }
+// 外部写入通过事件通知。只有窗口内容可见时才低频补查，避免空闲时反复打开两个 SQLite 库。
+const canRefresh = computed(() => desktopMode && ready.value && workspaceVisible.value &&
+  !busySettings.value && !saveError.value)
 let refreshing = false
-let poll = 0
+let refreshPending = false
+let lastCheck = 0
+let editorObserver: MutationObserver | undefined
 let stopUpdates: (() => void) | undefined
+function requestRefresh() {
+  refreshPending = true
+  void refreshExternal()
+}
+function editing() {
+  return !!document.querySelector('.overlay, .inline-edit, dialog[open]')
+}
 async function refreshExternal() {
-  if (refreshing || !ready.value || busySettings.value || saveError.value || quitting) return
+  if (refreshing || !refreshPending || !canRefresh.value || quitting) return
+  if (editing()) {
+    // 收到变更时若正在编辑，等编辑结束再处理，避免覆盖草稿或等到下一次补查。
+    if (!editorObserver) {
+      editorObserver = new MutationObserver(() => {
+        if (editing()) return
+        editorObserver?.disconnect()
+        editorObserver = undefined
+        void refreshExternal()
+      })
+      editorObserver.observe(document.body, { subtree:true, childList:true, attributeFilter:['open'] })
+    }
+    return
+  }
   refreshing = true
   try {
-    await writeQueue
     const pending = writeQueue
+    await pending
+    if (pending !== writeQueue || !canRefresh.value || editing() || quitting) return
+    refreshPending = false
+    lastCheck = Date.now()
     const raw = await readLatest()
-    if (!raw || pending !== writeQueue || busySettings.value || saveError.value || document.querySelector('.overlay, .inline-edit, dialog[open]')) return
+    if (!raw) return
+    if (pending !== writeQueue || !canRefresh.value || editing() || quitting) {
+      refreshPending = true
+      return
+    }
     const latest = accept(raw)
     if (latest.data) {
       latest.data.settings.dataDir = latest.dataDir
@@ -167,15 +209,27 @@ async function refreshExternal() {
       await nextTick()
     }
   } catch (error) { showToast(String(error)) }
-  finally { refreshing = false }
+  finally {
+    refreshing = false
+    // 读取期间到达的事件合并成一次后续检查。
+    if (refreshPending) void refreshExternal()
+  }
 }
+watch(canRefresh, (enabled, _, cleanup) => {
+  if (!enabled) return
+  if (!lastCheck) lastCheck = Date.now()
+  if (Date.now() - lastCheck >= 10000) refreshPending = true
+  void refreshExternal()
+  const poll = window.setInterval(requestRefresh, 60000)
+  cleanup(() => window.clearInterval(poll))
+})
 async function reloadAfterConflict() {
   if (await confirm('放弃本地未保存的修改并重新加载最新数据？')) location.reload()
 }
 onMounted(() => {
   if (desktopMode) {
-    void onChanges(refreshExternal, () => showToast('已保存，提醒调度刷新失败，将在重新加载时重试')).then(stop => { stopUpdates = stop })
-    poll = window.setInterval(refreshExternal, 5000)
+    void onChanges(requestRefresh, () => showToast('已保存，提醒调度刷新失败，将在重新加载时重试'),
+      visible => { shown.value = visible }).then(stop => { stopUpdates = stop })
   }
   window.addEventListener('resize', resize)
   window.addEventListener('blur', closeTabMenu)
@@ -185,9 +239,12 @@ onMounted(() => {
   void onQuit(updating => { void quit(updating) }).then(unlisten => { quitListener = unlisten })
   void initialize()
 })
-function flushWhenHidden() { if (document.hidden) void flush() }
+function flushWhenHidden() {
+  pageVisible.value = !document.hidden
+  if (document.hidden) void flush()
+}
 onBeforeUnmount(() => {
-  window.clearInterval(poll)
+  editorObserver?.disconnect()
   stopUpdates?.()
   quitListener?.()
   window.removeEventListener('resize', resize)
@@ -296,6 +353,9 @@ function itemsFor(kind: CopyPanelKind) {
 function groupsFor(kind: CopyPanelKind) {
   return libraryGroups(data.value.settings, kind, itemsFor(kind))
 }
+// 仅展示使用缓存。编辑器仍通过 groupsFor 取得独立副本，提交前不改动列表。
+const libraryViews = libraries.map(kind => ({ kind, groups: computed(() => groupsFor(kind)) }))
+const visitedLibraries = computed(() => libraryViews.filter(({ kind }) => visited.value.has(kind)))
 function saveGroups(kind: CopyPanelKind, next: LibraryGroups) {
   const settings = data.value.settings
   settings.libraries = { ...settings.libraries, [kind]: next }
@@ -313,6 +373,9 @@ async function performCopy(text: string, item?: Item, color?: string) {
     hideTimer = window.setTimeout(() => { if (!editor.value && !settings.value && !document.querySelector('.overlay, dialog[open]')) hideWindow() }, 180)
   }
   return true
+}
+function copySymbol(entry: SymbolEntry) {
+  return performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)
 }
 async function openUrl(item: BookmarkItem) {
   if (!webUrl(item.url)) { showToast('网址无效，请编辑后重试'); return }
@@ -581,19 +644,20 @@ async function toggleCompact() {
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
       </div>
       <div v-if="ready" class="workspace" :key="data.settings.dataDir">
-        <TodoPanel v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
-        <CopyPanel v-for="kind in libraries" :key="kind" v-show="active===kind" :kind="kind"
+        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
+        <CopyPanel v-for="{ kind, groups } in visitedLibraries" :key="kind" v-show="active===kind" :kind="kind"
           :ref="el => el ? copyPanels.set(kind,el as InstanceType<typeof CopyPanel>) : copyPanels.delete(kind)"
-          :items="itemsFor(kind)" :copied="copied" :groups="groupsFor(kind)" @groups="saveGroups(kind,$event)"
+          :items="itemsFor(kind)" :copied="copied" :groups="groups.value" @groups="saveGroups(kind,$event)"
           @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
           @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
-        <LaunchPanel v-show="active === 'launch'" :projects="data.launchProjects" :flush="flush" @notify="showToast" />
-        <slot name="usage" :visible="active === 'usage' && !compact">
+        <LaunchPanel v-if="visited.has('launch')" v-show="active === 'launch'" :projects="data.launchProjects" :flush="flush" @notify="showToast" />
+        <slot v-if="visited.has('usage')" name="usage" :visible="active === 'usage' && !compact">
           <UsagePanel :visible="active === 'usage' && !compact" />
         </slot>
-        <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
-        <ReminderPanel v-show="active === 'reminder'" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
-        <SymbolPanel v-show="active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" :copy-entry="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />
+        <!-- 已配置的 Git 定时同步独立于是否访问过该页。 -->
+        <GitPanel v-if="visited.has('git') || data.git?.paths?.length" :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" :workspace-visible="workspaceVisible" v-model="data.git" @notify="showToast" />
+        <ReminderPanel v-if="visited.has('reminder')" v-show="active === 'reminder'" :active="active === 'reminder' && workspaceVisible" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
+        <SymbolPanel v-if="visited.has('symbols')" v-show="active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" :copy-entry="copySymbol" />
       </div>
       <div v-else class="workspace load-state">
         <template v-if="loadError"><AlertCircle :size="20"/><strong>无法读取本地数据</strong><p>{{ loadError }}</p><button class="btn-primary" @click="initialize">重试</button><button v-if="desktopMode" class="secondary-btn" @click="recoverBackup">选择 SQLite 备份</button></template>

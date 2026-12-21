@@ -345,13 +345,13 @@ fn apply_material(window: &WebviewWindow, theme: Theme) {
 #[cfg(windows)]
 mod native {
     use std::{
-        cell::Cell,
+        cell::{Cell, RefCell},
         io,
         mem::size_of,
         ptr::null_mut,
         time::{Duration, Instant},
     };
-    use tauri::{LogicalSize, WebviewWindow};
+    use tauri::{Emitter, LogicalSize, WebviewWindow};
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
@@ -399,6 +399,7 @@ mod native {
     #[derive(Clone, Copy)]
     struct Dock {
         enabled: bool,
+        shown: bool,
         edge: Option<Edge>,
         collapsed: bool,
         in_move_size: bool,
@@ -412,6 +413,7 @@ mod native {
         const fn new() -> Self {
             Self {
                 enabled: true,
+                shown: false,
                 edge: None,
                 collapsed: false,
                 in_move_size: false,
@@ -428,6 +430,19 @@ mod native {
     thread_local! {
         static DOCK: Cell<Dock> = const { Cell::new(Dock::new()) };
         static FULL_SIZE: Cell<Option<LogicalSize<f64>>> = const { Cell::new(None) };
+        static HOST: RefCell<Option<WebviewWindow>> = const { RefCell::new(None) };
+    }
+
+    // 贴边仅裁剪窗口区域，不一定引起 WebView 的 visibilitychange。
+    // 在已有的窗口消息中判断变化，鼠标移过窄条展开时也不依赖焦点事件。
+    fn save_dock(dock: Dock) {
+        let previous = DOCK.replace(dock);
+        let visible = dock.shown && !dock.collapsed;
+        if visible != (previous.shown && !previous.collapsed) {
+            if let Some(window) = HOST.with(|host| host.borrow().clone()) {
+                let _ = window.emit("workspace-visible", visible);
+            }
+        }
     }
 
     fn needs_caption_fix(os: OsVersion, server: bool) -> bool {
@@ -460,6 +475,7 @@ mod native {
             remove_caption(hwnd)?;
         }
         refresh_region(hwnd, false, None);
+        HOST.with(|host| host.replace(Some(window.clone())));
         Ok(())
     }
 
@@ -563,7 +579,7 @@ mod native {
         if !expand(hwnd, &mut dock) {
             return Err("无法展开小贴士窗口。".into());
         }
-        DOCK.set(dock);
+        save_dock(dock);
         Ok(())
     }
 
@@ -583,7 +599,7 @@ mod native {
             dock.edge = None;
             stop_timer(hwnd);
         }
-        DOCK.set(dock);
+        save_dock(dock);
         Ok(())
     }
 
@@ -604,6 +620,7 @@ mod native {
     ) -> LRESULT {
         if msg == WM_NCDESTROY {
             stop_timer(hwnd);
+            HOST.with(|host| host.take());
             DOCK.set(Dock::new());
             FULL_SIZE.set(None);
             // SAFETY: Remove the callback from its live owner before completing destruction.
@@ -666,8 +683,14 @@ mod native {
                 refresh_region(hwnd, dock.collapsed, dock.edge)
             }
             WM_TIMER if wparam == TIMER_ID && !is_compact() => tick(hwnd, &mut dock),
-            WM_SHOWWINDOW if wparam == 0 => stop_timer(hwnd),
-            WM_SHOWWINDOW if dock.edge.is_some() && !is_compact() => start_timer(hwnd),
+            WM_SHOWWINDOW => {
+                dock.shown = wparam != 0;
+                if !dock.shown {
+                    stop_timer(hwnd);
+                } else if dock.edge.is_some() && !is_compact() {
+                    start_timer(hwnd);
+                }
+            }
             // External focus (including a second launch) expands the clipped window as well.
             WM_ACTIVATE if (wparam & 0xffff) != 0 && dock.collapsed => {
                 expand(hwnd, &mut dock);
@@ -683,7 +706,7 @@ mod native {
             }
             _ => return result,
         }
-        DOCK.set(dock);
+        save_dock(dock);
         result
     }
 
