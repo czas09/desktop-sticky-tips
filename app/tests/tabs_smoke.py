@@ -1,5 +1,6 @@
 """正式入口的页签验收。仅使用隔离的页面、剪贴板和模拟原生命令。"""
 import os
+from datetime import datetime
 import re
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
@@ -256,18 +257,93 @@ def library(page):
         expect(entry).to_be_visible()
 
 
+def bookmark_privacy(page):
+    page.add_init_script(NATIVE + r"""
+    const native = window.__TAURI_INTERNALS__.invoke
+    window.lookups = []
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      switch (cmd) {
+        case 'browser_page': return window.currentPage ?? null
+        case 'plugin:clipboard-manager|read_text':
+          if (window.delayClipboard) return new Promise(resolve => { window.releaseClipboard = resolve })
+          return 'https://example.org/confirm?value=demo'
+        case 'page_metadata':
+          lookups.push(args)
+          return {title: 'remote', faviconUrl: null}
+        case 'apply_changes':
+          if (window.failWrite) throw '模拟保存失败'
+      }
+      return native(cmd, args)
+    }
+    """)
+    page.goto(URL)
+    tab(page, '网址')
+    dialog = page.get_by_role('dialog', name='网址编辑')
+    address = dialog.get_by_label('网址', exact=True)
+    title = dialog.get_by_label('名称', exact=True)
+    new = button(page, '新建')
+    new.click()
+    expect(address).to_have_value('https://example.org/confirm?value=demo')
+    expect(title).to_have_value('')
+    button(dialog, '取消').click()
+    assert page.evaluate('lookups') == []
+
+    page.evaluate('window.delayClipboard = true')
+    new.click()
+    page.wait_for_function('!!window.releaseClipboard')
+    address.fill('https://example.org/manual')
+    title.fill('手填')
+    page.evaluate("releaseClipboard('https://example.org/late')")
+    expect(address).to_have_value('https://example.org/manual')
+    expect(title).to_have_value('手填')
+    page.keyboard.press('Escape')
+    page.evaluate("window.currentPage = {url:'https://example.org/local',title:'本地页面'}")
+    new.click()
+    expect(title).to_have_value('本地页面')
+    expect(address).to_have_value('https://example.org/local')
+    page.keyboard.press('Escape')
+    assert page.evaluate('lookups') == []
+
+    page.evaluate('window.currentPage = null; window.delayClipboard = false; window.failWrite = true')
+    new.click()
+    expect(address).to_have_value('https://example.org/confirm?value=demo')
+    address.fill('https://example.org/saved')
+    title.fill('保存的地址')
+    button(dialog, '保存').click()
+    expect(page.get_by_text('本地保存失败')).to_be_visible()
+    assert page.evaluate('lookups') == []
+    page.evaluate('window.failWrite = false')
+    button(page, '重试').click()
+    page.wait_for_function('lookups.length > 0')
+    assert page.evaluate('lookups') == [{'url': 'https://example.org/saved', 'includeTitle': False}]
+
+
+def reminder_short_month(page):
+    page.wait_for_function("!!localStorage.getItem('sticky-tips-preview')")
+    page.clock.set_fixed_time(datetime(2027, 1, 31, 21).astimezone())
+    page.evaluate("""() => {
+        const key = 'sticky-tips-preview'
+        const data = JSON.parse(localStorage[key])
+        data.reminders = [{...data.reminders[0], repeat:'monthly', monthDays:[31], monthEnd:false}]
+        localStorage[key] = JSON.stringify(data)
+    }""")
+    page.reload()
+    tab(page, '提醒')
+    expect(page.locator('.next-reminder b')).to_have_text('下次提醒 · 3月31日')
+
+
 if __name__ == '__main__':
     with sync_playwright() as api:
         browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
         print(browser.version)
-        for test in (desktop, layout, symbols, library):
+        for test in (desktop, layout, symbols, library, reminder_short_month, bookmark_privacy):
             ctx = browser.new_context(viewport={'width': 380, 'height': 740})
             page = ctx.new_page()
             page.set_default_timeout(4000)
             page.add_init_script(path=Path(__file__).with_name('clipboard.js'))
             errors = []
             page.on('pageerror', lambda e: errors.append(str(e)))
-            if test != desktop:
+            if test not in (desktop, bookmark_privacy):
                 page.goto(URL)
             test(page)
             assert not errors, errors

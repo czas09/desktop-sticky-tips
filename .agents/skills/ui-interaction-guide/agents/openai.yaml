@@ -1,0 +1,4 @@
+interface:
+  display_name: "界面与交互设计指南"
+  short_description: "从截图、操作描述或使用中的困扰出发，给出界面设计和交互改进建议"
+  default_prompt: "请用 $ui-interaction-guide 看看这个界面哪里不够顺手，给出优先改进项、理由和适用条件。"

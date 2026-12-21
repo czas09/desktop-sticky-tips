@@ -2,7 +2,8 @@ import { extendSymbols, defaultSymbolGroups, type SymbolGroup } from './symbols'
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
 export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
-export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git'
+export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage'
+export const tabShortcut = (index: number) => index >= 0 && index < 9 ? `Alt+${index + 1}` : undefined
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
 export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }]
 export interface TabSetting { id: Panel, visible: boolean }
@@ -160,7 +161,7 @@ export function daysInMonth(year: number, month: number) {
 
 /** 月度提醒的日期文案：今天 / 明天 / 同月「12月25日」 / 跨月「下月1日」 / 跨年。 */
 function monthLabel(date: Date, today: Date) {
-  if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()) {
+  if (date.getFullYear() === today.getFullYear() && date.getMonth() !== today.getMonth() + 1) {
     return `${date.getMonth() + 1}月${date.getDate()}日`
   }
   if (date.getFullYear() === today.getFullYear()) return `下月${date.getDate()}日`

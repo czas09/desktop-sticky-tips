@@ -238,7 +238,7 @@ mod tests {
     #[ignore = "先编译 sticky-tips-mcp，使用临时凭据和隔离命名管道"]
     fn two_clients() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let db = Db::open(tmp.path(), None)?;
+        let db = Db::open(tmp.path())?;
         let salt = db::id();
         let pipe = wire::pipe_for(&salt);
         let exe = std::env::current_exe()?
@@ -325,7 +325,7 @@ mod tests {
 fn codex_client() -> Result<()> {
     let cli = std::env::var("STICKY_CODEX_CLI")?;
     let tmp = tempfile::tempdir()?;
-    let db = Db::open(tmp.path(), None)?;
+    let db = Db::open(tmp.path())?;
     let profile = db::id();
     let salt = db::id();
     let exe = std::env::current_exe()?

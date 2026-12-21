@@ -114,8 +114,50 @@ def smoke(page):
     print('PASS: MCP, hotkey rollback, backup and directory confirmation')
 
 
-if __name__ == '__main__':
+def update_exit(page):
+    page.add_init_script(MOCK + r"""
+    const native = window.__TAURI_INTERNALS__.invoke
+    window.__TAURI_INTERNALS__.transformCallback = callback => callback
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'plugin:event|listen' && args.event === 'save-before-quit') {
+        window.requestUpdate = () => args.handler({payload:true})
+        return 1
+      }
+      if (cmd === 'apply_changes') {
+        if (window.failSave) throw '写入失败'
+        if (window.pauseSave) await new Promise(resolve => { window.resumeSave = resolve })
+      }
+      return native(cmd, args)
+    }
+    """)
+    page.set_default_timeout(5000)
+    page.goto(os.getenv('STICKY_TIPS_TEST_URL', 'http://127.0.0.1:1420/'))
+    entry = page.get_by_label('添加待办', exact=True)
+    entry.fill('更新前的草稿')
+    page.evaluate('requestUpdate()')
+    page.wait_for_function("calls.includes('show_window')")
+    assert not page.evaluate("calls.includes('exit_app')")
+    expect(entry).to_have_value('更新前的草稿')
+    page.evaluate('window.failSave = true')
+    entry.press('Enter')
+    expect(page.get_by_text('本地保存失败')).to_be_visible()
+    page.evaluate('requestUpdate()')
+    page.wait_for_function("calls.filter(c=>c==='show_window').length===2")
+    assert not page.evaluate("calls.includes('exit_app')")
+    page.evaluate('window.failSave=false;window.pauseSave=true')
+    page.get_by_role('button', name='重试', exact=True).click()
+    page.wait_for_function('!!window.resumeSave')
+    page.evaluate('requestUpdate(); requestUpdate()')
+    assert not page.evaluate("calls.includes('exit_app')")
+    page.evaluate('resumeSave()')
+    page.wait_for_function("calls.includes('exit_app')")
+    assert page.evaluate("calls.filter(c=>c==='exit_app').length") == 1
+    print('PASS: update waits for drafts and pending writes, refuses failed saves')
+
+
+if __name__ == "__main__":
     with sync_playwright() as api:
         browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
         smoke(browser.new_page(viewport={'width': 360, 'height': 380}))
+        update_exit(browser.new_page(viewport={'width': 380, 'height': 720}))
         browser.close()

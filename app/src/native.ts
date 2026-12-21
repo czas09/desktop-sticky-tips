@@ -11,7 +11,7 @@ import { extendSymbols, defaultSymbolGroups, grayCircle, grayCircleFilter, withS
 const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
 export const desktopMode = desktop
-const previewKey = 'sticky-tips-preview'
+const previewKey = import.meta.env.MODE === 'usage-preview' ? 'sticky-tips-usage-preview' : 'sticky-tips-preview'
 export type Snapshot = { dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
 export type LaunchProject = { id: string, name: string, icon: string, directory: string, command: string, url: string }
@@ -87,7 +87,9 @@ export const configure = (settings: AppSettings): Promise<string> => desktop ? i
 }) : Promise.resolve(settings.globalHotkey)
 export const currentHotkey = (): Promise<string | null> => desktop ? invoke('current_hotkey') : Promise.resolve('Alt+Space')
 export const setCompactWindow = (compact: boolean) => desktop ? invoke<void>('set_compact_window', { compact }) : Promise.resolve()
-export const onQuit = (handler: () => void) => desktop ? listen('save-before-quit', handler) : Promise.resolve(() => {})
+export const onQuit = (handler: (updating: boolean) => void) => desktop
+  ? listen<boolean>('save-before-quit', event => handler(event.payload === true))
+  : Promise.resolve(() => {})
 export const exitApp = () => invoke('exit_app')
 export const showWindow = () => invoke('show_window')
 export const hide = () => desktop ? invoke('hide_window') : Promise.resolve()
