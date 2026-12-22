@@ -587,7 +587,7 @@ async function toggleCompact() {
           :items="itemsFor(kind)" :copied="copied" :groups="groupsFor(kind)" @groups="saveGroups(kind,$event)"
           @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
           @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
-        <LaunchPanel v-show="active === 'launch'" />
+        <LaunchPanel v-show="active === 'launch'" :projects="data.launchProjects" :flush="flush" @notify="showToast" />
         <slot name="usage" :visible="active === 'usage' && !compact">
           <UsagePanel :visible="active === 'usage' && !compact" />
         </slot>

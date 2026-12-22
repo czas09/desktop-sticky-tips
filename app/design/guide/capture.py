@@ -71,6 +71,8 @@ with sync_playwright() as api:
     git = browser.new_page(viewport={"width": 380, "height": 720}, locale="zh-CN")
     git.add_init_script(run_path(str(fixture.with_name("tabs_smoke.py")))["NATIVE"])
     git.goto(url)
+    tab(git, "启动")
+    capture(git, "launch")
     tab(git, "Git")
     git.get_by_text("验收提交", exact=True).first.wait_for()
     click(git, "全部页签")

@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { readText, writeHtml, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { open } from '@tauri-apps/plugin-dialog'
 import { sendNotification } from '@tauri-apps/plugin-notification'
-import type { AppData, AppSettings } from './model'
+import type { AppData, AppSettings, LaunchProject } from './model'
 
 import { extendSymbols, defaultSymbolGroups, grayCircle, grayCircleFilter, withSymbolDefaults } from './symbols'
 
@@ -14,17 +14,16 @@ export const desktopMode = desktop
 const previewKey = import.meta.env.MODE === 'usage-preview' ? 'sticky-tips-usage-preview' : 'sticky-tips-preview'
 export type Snapshot = { dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
-export type LaunchProject = { id: string, name: string, icon: string, directory: string, command: string, url: string }
 export type LaunchOutcome = { url: string, started: boolean }
 
-type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups'> & Partial<Pick<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups'>>) | null }
+type StoredSnapshot = { dataDir: string, data: (Omit<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups' | 'launchProjects'> & Partial<Pick<AppData, 'paths' | 'commands' | 'reminders' | 'symbolGroups' | 'launchProjects'>>) | null }
 
 function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
   if (!data) return { dataDir, data: null }
   const groups = data.symbolGroups ? withSymbolDefaults(data.symbolGroups) : defaultSymbolGroups()
   const symbolGroups = data.settings.extendedSymbols || !groups.length ? groups : extendSymbols(groups)
   return { dataDir, data: { ...data, settings: { ...data.settings, extendedSymbols: true },
-    paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups } }
+    launchProjects: data.launchProjects ?? [], paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups } }
 }
 
 type Raw = StoredSnapshot & { uid: string, seq: number, versions: Record<string, Record<string, number>> }
@@ -136,11 +135,15 @@ export const browserPage = async () => {
 }
 export const pageMetadata = (url: string, includeTitle: boolean): Promise<PageMetadata> => desktop
   ? invoke('page_metadata', { url, includeTitle }) : Promise.resolve({ title: null, faviconUrl: null })
-export const listProjects = (): Promise<LaunchProject[]> => desktop ? invoke('list_projects') : Promise.resolve([])
-
-export const launchProject = (id: string): Promise<LaunchOutcome> => desktop
-  ? invoke('launch_project', { id })
-  : Promise.reject(new Error('一键启动仅在桌面版中可用'))
+export async function launchProject(project: LaunchProject): Promise<LaunchOutcome> {
+  if (!desktop) throw new Error('一键启动仅在桌面版中可用')
+  const { id } = project
+  const revision = versions.launchProjects?.[id]
+  if (!revision || JSON.stringify(baseline.get('launchProjects:' + id)?.value) !== JSON.stringify(project)) {
+    throw new Error('项目尚未保存，请在保存完成后重试')
+  }
+  return invoke('launch_project', { uid, id, revision })
+}
 
 export const openBookmark = async (url: string) => {
   if (desktop) await invoke('open_bookmark', { url })

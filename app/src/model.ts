@@ -217,7 +217,17 @@ export interface AppSettings {
   autoHideAfterCopy: boolean
   dataDir: string
 }
+export interface LaunchProject {
+  id: string
+  name: string
+  directory: string
+  command: string
+  ports: number[]
+  icon?: string
+}
+
 export interface AppData {
+  launchProjects: LaunchProject[]
   version: 1
   todos: TodoItem[]
   prompts: SnippetItem[]
@@ -294,6 +304,7 @@ export function initialData(directory = ''): AppData {
       ['中英互译', '翻译', '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}'],
     ].map(([title, category, content], order) => ({ id: crypto.randomUUID(), title, category, content, pinned: order === 0, order, useCount: 0, updatedAt: now })),
     commands: [],
+    launchProjects: [],
     paths: [],
     reminders: [
       ['晨间拉伸与喝水', '07:30', [1, 2, 3, 4, 5, 6, 7], [] as number[], false],
