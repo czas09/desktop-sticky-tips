@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { BookOpenText } from 'lucide-vue-next'
 import PreviewWindow from '../PreviewWindow.vue'
-import ReadingPanel from './ReadingPanel.vue'
+import ReadingPanel from '../../src/ReadingPanel.vue'
+import { previewStore } from './drafts'
 </script>
 
 <template>
   <PreviewWindow :tab="{ id:'reading', title:'阅读草稿', icon:BookOpenText }" help-label="试用说明" simulate-hotkey>
     <template #default="{ visible, copy, notify, collapse }">
-      <ReadingPanel v-show="visible" :visible="visible" @copy="copy" @notify="notify" @collapse="collapse"/>
+      <ReadingPanel :store="() => previewStore" active v-show="visible" :visible="visible" @copy="copy" @notify="notify" @collapse="collapse"/>
     </template>
     <template #help>
       <p>打开第一张卡片试试切换两个会话。点「新建」，选择来源，输入任意示例会话 ID，就能开始写。</p>

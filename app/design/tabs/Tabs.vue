@@ -2,7 +2,7 @@
 import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch,
   Folder, Sun, Moon, ChevronDown, X } from 'lucide-vue-next'
-import { allPanels, type Panel } from '../../src/model'
+import { allPanels as panels, type Panel as AppPanel } from '../../src/model'
 import CharacterMark from './CharacterMark.vue'
 import Characters from './Characters.vue'
 import Reminders from './Reminders.vue'
@@ -12,6 +12,9 @@ import Tools from './Tools.vue'
 import '../../src/desktop.css'
 import './tabs.css'
 
+// 保持早期九页签原型的导航与交互范围。
+type Panel = Exclude<AppPanel, 'reading'>
+const allPanels = panels.filter((p): p is { id:Panel, title:string } => p.id !== 'reading')
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
   symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder }
 const libraries=['prompt','bookmark','command','path'] as const

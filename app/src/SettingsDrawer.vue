@@ -130,7 +130,7 @@ function cycleFocus(event: KeyboardEvent) {
             <input ref="hotkey" v-model="draft.globalHotkey" @keydown.enter.prevent="changes && finish(true)" type="text" required placeholder="Alt+Space" aria-label="全局热键" aria-describedby="hotkey-hint">
           </label>
           <p v-if="!draft.globalHotkey.trim()" role="alert">请输入全局热键</p>
-          <p id="hotkey-hint">在小贴士内按 Alt + 数字键，按顺序切换页签。</p>
+          <p id="hotkey-hint">按 Alt + 1 至 9 切换前九个可见页签。</p>
         </section>
         <section v-show="page==='页签'">
           <TabSettings v-if="draft.tabs" v-model="draft.tabs"/>
@@ -147,7 +147,7 @@ function cycleFocus(event: KeyboardEvent) {
             <button class="line group" @click="emit('backup')">
               <Archive :size="17"/>导出 SQLite 与旧版兼容备份<ChevronRight :size="16"/>
             </button>
-            <p>导出当前生效目录中的数据。</p>
+            <p>阅读草稿只包含在 SQLite 备份中。</p>
           </template>
         </section>
       </div>

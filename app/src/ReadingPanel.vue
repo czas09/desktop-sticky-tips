@@ -2,13 +2,17 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Copy, Folder, Link2, MessageSquareText,
   Pencil, Plus, Search, Tag, Trash2, X } from 'lucide-vue-next'
-import { agents, tags, useNotebook, type Agent, type Draft, type Session } from './drafts'
+import { agents, tags, useNotebook, type Agent, type Draft, type Session, type ReadingStore } from './reading'
 import './reading.css'
 
-const props = defineProps<{ visible: boolean }>()
+const props = defineProps<{ active: boolean, visible: boolean, store: () => ReadingStore }>()
 const emit = defineEmits<{ collapse:[], copy:[value:string], notify:[message:string, undo?:()=>void] }>()
-const { book, status, queue, save } = useNotebook()
+const { book, status, load, queue, save } = useNotebook(props.store(), () => props.active)
+const search = ref<HTMLInputElement>()
+const title = ref<HTMLInputElement>()
+let lastField: 'body' | 'title' = 'body'
 const current = computed(() => book.value.drafts.find(d => d.key === book.value.editing))
+defineExpose({ save, status, focusSearch: () => search.value?.focus(), editing: computed(() => !!current.value) })
 const query = ref('')
 const filter = ref<Agent | ''>('')
 const folded = ref(new Set<string>())
@@ -52,47 +56,68 @@ function sources(d: Draft) {
 }
 
 function changed() {
-  if (current.value) current.value.updated = Date.now()
-  queue(true)
+  if (!current.value) return
+  current.value.updated = Date.now()
+  queue(current.value.key)
 }
+// WebView2 在聚焦后的绘制过程中可能异步滚到选区，不能把这次滚动当作阅读进度。
+let restoring: HTMLTextAreaElement | undefined
+function cancelRestore() { restoring = undefined }
 function remember(s: Session, event: Event) {
   const field = event.target as HTMLTextAreaElement
-  if (!field.clientHeight) return
+  if (!field.clientHeight || !props.visible) return
+  if (restoring === field) return
   s.start = field.selectionStart
   s.end = field.selectionEnd
   s.top = field.scrollTop
   queue()
 }
 function rememberOffset() {
-  if (!drawers.value?.clientHeight) return
+  if (!drawers.value?.clientHeight || !props.visible) return
   book.value.offset = drawers.value.scrollTop
   queue()
 }
 function resume(reveal = false) {
   const area = drawers.value
-  if (!area || !props.visible || !current.value) return
+  if (!area || !props.visible || !current.value || document.querySelector('dialog[open],.overlay')) return
+  if (!reveal && document.activeElement?.matches('[role=tab]:focus-visible')) return
   const s = current.value.sessions[book.value.expanded]
   const field = area.querySelector('textarea')
   area.scrollTop = book.value.offset
+  if (!reveal && lastField === 'title') {
+    title.value?.focus({preventScroll:true})
+    return
+  }
   if (!s || !field) return
   // 选区可能已滚出视口。先设选区再聚焦，避免浏览器强制滚到光标。
   const top = s.top ?? 0
-  field.setSelectionRange(s.start ?? 0, s.end ?? 0)
+  const start = s.start ?? 0
+  const end = s.end ?? start
+  restoring = field
+  if (field.selectionStart !== start || field.selectionEnd !== end) field.setSelectionRange(start, end)
   field.focus({preventScroll:true})
   field.scrollTop = top
-  // Edge 在鼠标唤回后的首次绘制仍会滚到选区。
-  const start = field.selectionStart
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (document.activeElement === field && field.selectionStart === start) field.scrollTop = top
+    if (restoring !== field) return
+    cancelRestore()
+    if (document.activeElement === field && field.selectionStart === start && field.selectionEnd === end) {
+      field.scrollTop = top
+    }
   }))
   if (reveal) field.closest('article')?.scrollIntoView({block:'nearest'})
 }
-onMounted(() => resume())
+async function openNotebook() {
+  await load()
+  await nextTick()
+  resume()
+}
+onMounted(openNotebook)
 watch(() => props.visible, visible => {
-  if (!visible) save()
+  if (!visible) void save()
   else nextTick(() => resume())
 })
 function expand(index:number) {
+  lastField = 'body'
   book.value.expanded = index
   queue()
   nextTick(() => resume(true))
@@ -111,7 +136,7 @@ function back() {
   const key = book.value.editing
   book.value.editing = ''
   queue()
-  save()
+  void save()
   nextTick(() => {
     const previous = document.getElementById('draft-' + key)
     const target = previous || document.getElementById('new-draft')
@@ -172,30 +197,36 @@ function removeSession() {
   expand(Math.min(index,d.sessions.length-1))
   changed()
   emit('notify','已移除会话和对应正文', () => {
-    d.sessions.splice(index,0,removed)
-    if (current.value === d) expand(index)
-    queue(true)
+    const existing = d.sessions.find(s => s.agent === removed.agent && s.id === removed.id)
+    if (existing) {
+      existing.text = [removed.text, existing.text].filter(Boolean).join('\n\n')
+    } else d.sessions.splice(index,0,removed)
+    if (current.value === d) expand(existing ? d.sessions.indexOf(existing) : index)
+    queue(d.key)
   })
 }
 function removeDraft() {
   metadata.value?.close()
   const d = current.value!
   book.value.drafts.splice(book.value.drafts.indexOf(d),1)
+  queue(d.key)
   back()
   emit('notify','已删除草稿', () => {
     book.value.drafts.push(d)
-    queue(true)
+    queue(d.key)
   })
 }
 </script>
 
 <template>
   <section class="pane reading" aria-label="阅读草稿" @keydown.esc="escapeEditor">
-    <div v-show="!current" class="pane library">
+    <p v-if="status==='loading'" class="empty-state" role="status">正在加载草稿…</p>
+    <p v-else-if="status==='loadError'" class="empty-state" role="alert">无法读取草稿。<button class="link-btn" @click="openNotebook">重试</button></p>
+    <div v-else v-show="!current" class="pane library">
       <div class="widget-toolbar">
         <div class="input-row">
           <label class="input-box"><Search :size="16"/>
-            <input v-model="query" type="search" aria-label="搜索草稿" placeholder="搜索标题、正文、标签或会话 ID">
+            <input ref="search" v-model="query" type="search" aria-label="搜索草稿" placeholder="搜索标题、正文、标签或会话 ID">
           </label>
           <button id="new-draft" class="btn-primary" @click="associate()"><Plus :size="16"/>新建</button>
         </div>
@@ -230,14 +261,14 @@ function removeDraft() {
           <template v-else>还没有阅读草稿，点「新建」关联第一个会话。</template>
         </p>
       </div>
-      <footer class="widget-footer">点击卡片继续写<span class="footer-separator"></span>草稿自动保存在本机</footer>
+      <footer class="widget-footer" v-if="status!=='error'">点击卡片继续写<span class="footer-separator"></span>草稿自动保存在本机</footer>
     </div>
 
     <template v-if="current">
       <div class="edit-head">
         <div class="line">
           <button class="icon-btn" aria-label="返回草稿列表" title="返回列表" @click="back"><ArrowLeft :size="18"/></button>
-          <input v-model="current.title" class="draft-title" aria-label="标题" placeholder="未命名草稿" @input="changed">
+          <input ref="title" v-model="current.title" @focus="lastField='title'" class="draft-title" aria-label="标题" placeholder="未命名草稿" @input="changed">
         </div>
         <div class="line">
           <button class="details" aria-label="编辑分组和标签" @click="metadata?.showModal()">
@@ -258,8 +289,9 @@ function removeDraft() {
             <button class="icon-btn" title="复制会话 ID" aria-label="复制会话 ID" @click="emit('copy',s.id)"><Copy :size="14"/></button>
             <button class="icon-btn" title="编辑关联会话" aria-label="编辑关联会话" @click="associate(i)"><Pencil :size="14"/></button>
           </div>
-          <textarea v-if="book.expanded===i" v-model="s.text" :aria-label="s.agent+' 正文'" spellcheck="false"
-            placeholder="粘贴会话片段，或写下阅读时的想法…" @input="changed(); remember(s,$event)"
+          <textarea v-if="book.expanded===i" @focus="lastField='body'" v-model="s.text" :aria-label="s.agent+' 正文'" spellcheck="false"
+            placeholder="粘贴会话片段，或写下阅读时的想法…" @input="cancelRestore(); changed(); remember(s,$event)"
+            @keydown="cancelRestore" @pointerdown="cancelRestore" @wheel.passive="cancelRestore"
             @select="remember(s,$event)" @selectionchange="remember(s,$event)" @scroll="remember(s,$event)" @blur="remember(s,$event)"/>
         </article>
       </div>
@@ -285,7 +317,7 @@ function removeDraft() {
           <input v-model="sessionId" spellcheck="false" :placeholder="'粘贴 '+agent+' 会话 ID'">
         </label>
         <p v-if="duplicate" class="form-error" role="alert">这篇草稿已关联该会话。</p>
-        <p v-else class="hint">每个会话有独立的正文，可随时添加其他会话。</p>
+        <p v-else class="hint">只保存会话 ID 和你写的正文，不会读取会话内容。</p>
         <div class="drawer-actions">
           <button v-if="editingIndex>=0 && current && current.sessions.length>1" type="button" class="remove" @click="removeSession"><Trash2 :size="14"/>移除会话</button>
           <button class="secondary-btn" type="button" @click="link?.close()">取消</button>

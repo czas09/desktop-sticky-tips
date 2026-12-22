@@ -59,7 +59,7 @@ def smoke(page):
     page.keyboard.press('Shift+Tab')
     expect(dialog.get_by_role('button', name='取消')).to_be_focused()
     click('页签')
-    for title in ['提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git', '路径', '用量']:
+    for title in ['提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git', '路径', '用量', '阅读草稿']:
         click('显示' + title)
     expect(dialog.get_by_role('button', name='显示待办')).to_be_disabled()
     click('恢复默认')

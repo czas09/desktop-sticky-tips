@@ -6,7 +6,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 URL = os.environ.get('STICKY_TIPS_TEST_URL', 'http://127.0.0.1:1420/')
-TABS = '待办 提示词 网址 常用指令 字符 启动 提醒 Git 路径 用量'.split()
+TABS = '待办 提示词 网址 常用指令 字符 启动 提醒 Git 路径 用量 阅读草稿'.split()
 NATIVE = r"""
 window.isTauri = true
 const root = 'D:/demo'
@@ -119,7 +119,7 @@ def tab_highlight(page, theme):
     page.keyboard.press('Alt+Digit1')
     bar.get_by_role('tab', name='字符', exact=True).hover()
     page.keyboard.press('End')
-    target = bar.get_by_role('tab', name='用量', exact=True)
+    target = bar.get_by_role('tab', name='阅读草稿', exact=True)
     expect(target).to_be_focused()
     expect(target).to_have_attribute('aria-selected', 'true')
     highlight = bar.locator('.tab-highlight')
@@ -151,7 +151,7 @@ def tab_menu(page):
     tab(page, 'Git')
     trigger.click()
     expect(trigger).to_have_attribute('aria-expanded', 'true')
-    expect(items).to_have_count(10)
+    expect(items).to_have_count(len(TABS))
     expect(items.nth(7)).to_have_attribute('aria-checked', 'true')
     expect(items.nth(7)).to_be_focused()
     expect(items.nth(7)).to_have_attribute('aria-keyshortcuts', 'Alt+8')
@@ -219,7 +219,7 @@ def layout(page):
                 if i <= 9:
                     page.keyboard.press(f'Alt+Digit{i}')
                 else:
-                    page.locator('#tab-path').press('End')
+                    page.keyboard.press('ArrowRight')
                 expect(page.get_by_role('tab', name=name, exact=True)).to_have_attribute('aria-selected', 'true')
                 expect(page.locator('.workspace > .pane:visible')).to_have_count(1)
                 if name == '字符':

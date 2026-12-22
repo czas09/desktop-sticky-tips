@@ -19,7 +19,7 @@ const props = defineProps<{
   helpLabel?: string
   simulateHotkey?: boolean
 }>()
-const tabs = [...allPanels, props.tab]
+const tabs = [...allPanels.filter(p => p.id !== 'reading'), props.tab]
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
   symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, disk:props.tab.icon, reading:props.tab.icon }
 const libraries = ['prompt','bookmark','command','path'] as const

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { BookOpenText, Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
 import { confirm, message } from '@tauri-apps/plugin-dialog'
 import CharacterMark from './CharacterMark.vue'
@@ -13,7 +13,8 @@ import LaunchPanel from './LaunchPanel.vue'
 import UsagePanel from './UsagePanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
-import { browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
+import ReadingPanel from './ReadingPanel.vue'
+import { readingStore, browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
 import { copyPanelNames, libraryGroups, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
@@ -24,7 +25,7 @@ const props = defineProps<{ initialPanel?: Panel }>()
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
-  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark }
+  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark, reading:BookOpenText }
 const tabMenuOpen = ref(false)
 const tabMenu = ref<HTMLElement>()
 const tabTrigger = ref<HTMLButtonElement>()
@@ -36,6 +37,8 @@ const compact = ref(innerHeight < 100)
 const shown = ref(true)
 const pageVisible = ref(!document.hidden)
 const workspaceVisible = computed(() => shown.value && pageVisible.value && !compact.value)
+const readingPanel = ref<InstanceType<typeof ReadingPanel> | null>(null)
+const readingFailed = computed(() => readingPanel.value?.status === 'error')
 const todoPanel = ref<InstanceType<typeof TodoPanel> | null>(null)
 const ready = ref(false)
 const loadError = ref('')
@@ -102,6 +105,7 @@ async function testNotification() {
 async function flush() {
   await writeQueue
   if (ready.value && saveError.value) await enqueueSave()
+  await readingPanel.value?.save()
 }
 function editingDraft() {
   return !!(editor.value || settings.value || document.querySelector('.overlay, .inline-edit, dialog[open], .tasks .input-row input:not(:placeholder-shown), .inline-fill textarea'))
@@ -128,7 +132,7 @@ async function quit(updating: boolean) {
       showToast('更新已暂停，请完成编辑后重试')
       return
     }
-    if (saveError.value) {
+    if (saveError.value || readingFailed.value) {
       await showWindow()
       showToast('数据尚未保存，请检查数据目录后重试')
       return
@@ -153,7 +157,7 @@ async function initialize() {
     const snapshot = await load()
     data.value = snapshot.data ?? initialData(snapshot.dataDir)
     data.value.settings.dataDir = snapshot.dataDir
-    switchPanel(panels.value.find(p => p.id === props.initialPanel)?.id ?? panels.value[0].id)
+    openInitialPanel(snapshot.resumeReading)
     await applyStoredSettings(data.value.settings)
     ready.value = true
     if (desktopMode || !snapshot.data) await enqueueSave()
@@ -224,7 +228,9 @@ watch(canRefresh, (enabled, _, cleanup) => {
   cleanup(() => window.clearInterval(poll))
 })
 async function reloadAfterConflict() {
-  if (await confirm('放弃本地未保存的修改并重新加载最新数据？')) location.reload()
+  if (!await confirm('放弃本地未保存的修改并重新加载最新数据？')) return
+  if (await readingPanel.value?.save() === false) return showToast('阅读草稿尚未保存，暂时无法重载')
+  location.reload()
 }
 onMounted(() => {
   if (desktopMode) {
@@ -253,6 +259,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('visibilitychange', flushWhenHidden)
   night.removeEventListener('change', applyTheme)
 })
+function openInitialPanel(resumeReading = false) {
+  const restore = resumeReading && panels.value.some(p => p.id === 'reading')
+  const initial = panels.value.find(p => p.id === props.initialPanel)
+  switchPanel(initial?.id ?? (restore ? 'reading' : panels.value[0].id))
+}
 function closeTabMenu() {
   tabMenuOpen.value = false
 }
@@ -286,6 +297,7 @@ function switchPanel(panel: Panel) {
   opacityPopover.value = false
 }
 function focusSearch() {
+  if (active.value === 'reading') return readingPanel.value?.focusSearch()
   const panel = active.value === 'todo' ? todoPanel.value : copyPanels.get(active.value as CopyPanelKind)
   panel?.focusSearch()
 }
@@ -373,6 +385,9 @@ async function performCopy(text: string, item?: Item, color?: string) {
     hideTimer = window.setTimeout(() => { if (!editor.value && !settings.value && !document.querySelector('.overlay, dialog[open]')) hideWindow() }, 180)
   }
   return true
+}
+async function copySessionId(id: string) {
+  if (await performCopy(id)) showToast('已复制会话 ID')
 }
 function copySymbol(entry: SymbolEntry) {
   return performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)
@@ -530,9 +545,9 @@ async function exportBackup() {
     const parent = await chooseDirectory()
     if (!parent) return
     await flush()
-    if (saveError.value) throw new Error(saveError.value)
+    if (saveError.value || readingFailed.value) throw new Error(saveError.value || '请先重试保存阅读草稿')
     const path = await invoke<string>('export_backup', {parent})
-    await message('备份包含所有业务数据及旧版兼容副本，请妥善保管。保存位置为 ' + path)
+    await message('SQLite 备份包含所有业务数据，旧版 JSON 副本不含阅读草稿。请妥善保管。保存位置为 ' + path)
   } catch (error) { dialogError.value = String(error) }
 }
 async function recoverBackup() {
@@ -562,7 +577,7 @@ async function submitSettings() {
     next.globalHotkey = await configure(next)
     if (next.dataDir !== previous.dataDir) {
       await flush()
-      if (saveError.value) throw new Error(saveError.value)
+      if (saveError.value || readingFailed.value) throw new Error(saveError.value || '请先重试保存阅读草稿')
       const summary = await invoke<string>('directory_summary', {directory:next.dataDir})
       if (!await confirm(summary + ' MCP 授权将重置。继续吗？')) throw new Error('已取消切换')
       const snapshot = await changeDirectory(next.dataDir)
@@ -570,8 +585,9 @@ async function submitSettings() {
         data.value = snapshot.data
         Object.assign(next, snapshot.data.settings)
         await applyStoredSettings(next)
-        switchPanel(panels.value[0].id)
+        openInitialPanel(snapshot.resumeReading)
       }
+      toast.value = null
       next.dataDir = snapshot.dataDir
     }
     data.value.settings = next
@@ -623,7 +639,7 @@ async function toggleCompact() {
         </div>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
-          <button v-if="active !== 'symbols' && active !== 'git' && active !== 'usage'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
+          <button v-if="active !== 'symbols' && active !== 'git' && active !== 'usage' && !(active === 'reading' && readingPanel?.editing)" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
           <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
           <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
           <button ref="settingsTrigger" class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
@@ -656,6 +672,9 @@ async function toggleCompact() {
         </slot>
         <!-- 已配置的 Git 定时同步独立于是否访问过该页。 -->
         <GitPanel v-if="visited.has('git') || data.git?.paths?.length" :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" :workspace-visible="workspaceVisible" v-model="data.git" @notify="showToast" />
+        <ReadingPanel v-if="visited.has('reading')" v-show="active === 'reading'" ref="readingPanel"
+          :store="readingStore" :active="active === 'reading'" :visible="active === 'reading' && workspaceVisible"
+          @collapse="toggleCompact" @notify="showToast" @copy="copySessionId" />
         <ReminderPanel v-if="visited.has('reminder')" v-show="active === 'reminder'" :active="active === 'reminder' && workspaceVisible" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
         <SymbolPanel v-if="visited.has('symbols')" v-show="active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" :copy-entry="copySymbol" />
       </div>
@@ -664,8 +683,9 @@ async function toggleCompact() {
         <p v-else role="status">正在读取本地数据…</p>
       </div>
 
-      <footer class="widget-footer">
+      <footer v-if="active !== 'reading' || saveError" class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="saveError.includes('CONFLICT') ? reloadAfterConflict() : flush()">{{ saveError.includes('CONFLICT') ? '放弃草稿并重载' : '重试' }}</button></template>
+        <template v-else-if="readingFailed"><AlertCircle :size="13"/>阅读草稿保存失败<button class="link-btn" @click="flush">重试</button></template>
         <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
       </footer>
     </div>

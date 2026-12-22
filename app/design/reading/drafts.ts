@@ -1,33 +1,4 @@
-import { onBeforeUnmount, ref } from 'vue'
-
-export const agents = ['Codex', 'Antigravity'] as const
-export type Agent = typeof agents[number]
-export interface Session {
-  agent: Agent
-  id: string
-  text: string
-  start?: number
-  end?: number
-  top?: number
-}
-export interface Draft {
-  key: string
-  title: string
-  group: string
-  tags: string
-  updated: number
-  sessions: Session[]
-}
-interface Notebook {
-  drafts: Draft[]
-  editing: string
-  expanded: number
-  offset: number
-}
-
-export function tags(value: string) {
-  return [...new Set(value.split(/[\s,，、#]+/).filter(Boolean))]
-}
+import { browserReadingStore, type Notebook } from '../../src/reading'
 
 function examples(): Notebook {
   const ago = (minutes: number) => Date.now() - minutes * 60000
@@ -62,45 +33,4 @@ function examples(): Notebook {
   ] }
 }
 
-export function useNotebook() {
-  const key = 'sticky-tips.reading-preview.v1'
-  const status = ref<'saved' | 'saving' | 'error'>('saved')
-  function load(): Notebook {
-    try {
-      const value = localStorage.getItem(key)
-      if (value) return JSON.parse(value)
-    } catch { status.value = 'error' }
-    return examples()
-  }
-  const book = ref(load())
-  let timer = 0
-  let dirty = false
-  function save() {
-    clearTimeout(timer)
-    if (!dirty && status.value !== 'error') return
-    try {
-      localStorage.setItem(key, JSON.stringify(book.value))
-      dirty = false
-      status.value = 'saved'
-    } catch { status.value = 'error' }
-  }
-  function queue(content = false) {
-    dirty = true
-    if (content && status.value !== 'error') status.value = 'saving'
-    clearTimeout(timer)
-    timer = window.setTimeout(save, 250)
-  }
-  function flushHidden() {
-    if (document.hidden) save()
-  }
-  window.addEventListener('pagehide', save)
-  window.addEventListener('blur', save)
-  document.addEventListener('visibilitychange', flushHidden)
-  onBeforeUnmount(() => {
-    save()
-    window.removeEventListener('pagehide', save)
-    window.removeEventListener('blur', save)
-    document.removeEventListener('visibilitychange', flushHidden)
-  })
-  return { book, status, queue, save }
-}
+export const previewStore = browserReadingStore('sticky-tips.reading-preview.v1', examples)

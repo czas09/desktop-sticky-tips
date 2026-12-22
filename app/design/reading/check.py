@@ -89,7 +89,7 @@ with sync_playwright() as api:
     def restored():
         expect(field).to_be_focused()
         assert field.input_value() == long_text
-        page.wait_for_timeout(80)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done()))))")
         pos = field.evaluate("el => [el.selectionStart,el.selectionEnd,el.scrollTop]")
         assert pos == [612, 639, 1040], pos
 
