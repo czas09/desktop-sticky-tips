@@ -29,7 +29,9 @@ const recent=computed(()=>{
 async function use(entry:SymbolEntry){
   if(await props.copyText(entry.value)){
     history.value=[entry.value,...recent.value.map(e=>e.value).filter(v=>v!==entry.value)].slice(0,6)
+    return true
   }
+  return false
 }
 </script>
 
@@ -46,6 +48,6 @@ async function use(entry:SymbolEntry){
       </div>
       <p v-else>单击字符即可复制，最近使用的字符会显示在这里。</p>
     </div>
-    <SymbolPanel v-model:groups="groups" :copied="copied" @copy="use"/>
+    <SymbolPanel v-model:groups="groups" :copied="copied" :copy-entry="use"/>
   </section>
 </template>
