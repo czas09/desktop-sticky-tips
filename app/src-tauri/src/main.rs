@@ -12,6 +12,7 @@ mod reminder;
 mod storage;
 mod tools;
 mod wire;
+mod usage;
 
 use tauri::AppHandle;
 use tauri_plugin_shell::ShellExt;
@@ -61,6 +62,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(db::Store::default())
+        .manage(usage::Usage::default())
         .manage(reminder::Reminders::default())
         .setup(|app| {
             // 若请求到达前原实例已经退出，辅助进程不能变成新的桌面实例。
@@ -74,6 +76,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            usage::usage_snapshot,
+            usage::usage_session,
+            usage::usage_refresh,
+            usage::usage_clear_cache,
             bridge::mcp_admin,
             db::export_backup,
             db::recover_data,

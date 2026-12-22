@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, ChartNoAxesColumn, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
 import { confirm, message } from '@tauri-apps/plugin-dialog'
 import CharacterMark from './CharacterMark.vue'
+import UsageMark from './UsageMark.vue'
 import TodoPanel from './TodoPanel.vue'
 import CopyPanel from './CopyPanel.vue'
 import SymbolPanel from './SymbolPanel.vue'
 import LaunchPanel from './LaunchPanel.vue'
+import UsagePanel from './UsagePanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
 import { browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
@@ -21,8 +23,10 @@ const props = defineProps<{ initialPanel?: Panel }>()
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
-  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:ChartNoAxesColumn }
-const tabMenu = ref<HTMLDialogElement>()
+  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark }
+const tabMenuOpen = ref(false)
+const tabMenu = ref<HTMLElement>()
+const tabTrigger = ref<HTMLButtonElement>()
 const libraries = ['prompt','bookmark','command','path'] as const
 const copyPanels = new Map<CopyPanelKind, InstanceType<typeof CopyPanel>>()
 const variable = ref('')
@@ -174,6 +178,7 @@ onMounted(() => {
     poll = window.setInterval(refreshExternal, 5000)
   }
   window.addEventListener('resize', resize)
+  window.addEventListener('blur', closeTabMenu)
   window.addEventListener('keydown', panelShortcut)
   window.addEventListener('visibilitychange', flushWhenHidden)
   night.addEventListener('change', applyTheme)
@@ -186,13 +191,41 @@ onBeforeUnmount(() => {
   stopUpdates?.()
   quitListener?.()
   window.removeEventListener('resize', resize)
+  window.removeEventListener('blur', closeTabMenu)
   window.removeEventListener('keydown', panelShortcut)
   window.removeEventListener('visibilitychange', flushWhenHidden)
   night.removeEventListener('change', applyTheme)
 })
+function closeTabMenu() {
+  tabMenuOpen.value = false
+}
+function onPickerFocusOut(event: FocusEvent) {
+  const picker = event.currentTarget as HTMLElement
+  if (!(event.relatedTarget instanceof Node && picker.contains(event.relatedTarget))) closeTabMenu()
+}
+async function openTabMenu() {
+  opacityPopover.value = false
+  tabMenuOpen.value = true
+  await nextTick()
+  tabMenu.value?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus()
+}
+function tabMenuKeys(event: KeyboardEvent, index: number) {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape') event.preventDefault()
+    closeTabMenu()
+    tabTrigger.value?.focus()
+    return
+  }
+  const count = panels.value.length
+  const next = ({ ArrowUp: (index + count - 1) % count, ArrowDown: (index + 1) % count, Home: 0, End: count - 1 })[event.key]
+  if (next == null) return
+  event.preventDefault()
+  tabMenu.value?.querySelectorAll('button')[next]?.focus()
+}
 function switchPanel(panel: Panel) {
   active.value = panel
-  tabMenu.value?.close()
+  closeTabMenu()
   opacityPopover.value = false
 }
 function focusSearch() {
@@ -204,7 +237,7 @@ function panelShortcut(event: KeyboardEvent) {
   if (!ready.value || compact.value || document.querySelector("dialog[open]")) return
   if (!event.altKey) {
     const target = event.target
-    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role=slider]'))) return
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role=slider], [role=menu]'))) return
     const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
     const onTabs = target instanceof Element && target.closest('[role="tablist"]')
     if (!arrow && !(onTabs && (event.key === 'Home' || event.key === 'End'))) return
@@ -511,9 +544,20 @@ async function toggleCompact() {
     </header>
     <div v-show="!compact" class="full-window" :inert="!!settings || !!editor">
       <header class="widget-header" @mousedown="startWindowDrag">
-        <button class="current-panel" aria-label="全部页签" aria-haspopup="dialog" @click="tabMenu?.showModal()">
-          <component :is="icons[active]" :size="20"/>{{ allPanels.find(p => p.id === active)?.title }}<ChevronDown :size="15"/>
-        </button>
+        <div class="tab-picker" @mousedown.stop @focusout="onPickerFocusOut">
+          <button ref="tabTrigger" class="current-panel" aria-label="全部页签" aria-haspopup="menu"
+            :aria-expanded="tabMenuOpen" aria-controls="tab-menu" @click="tabMenuOpen ? closeTabMenu() : openTabMenu()"
+            @keydown.down.prevent="openTabMenu" @keydown.up.prevent="openTabMenu">
+            <component :is="icons[active]" :size="20"/>{{ allPanels.find(p => p.id === active)?.title }}<ChevronDown class="tab-chevron" :size="15"/>
+          </button>
+          <div v-show="tabMenuOpen" ref="tabMenu" id="tab-menu" class="tab-menu" role="menu" aria-label="全部页签" @mousedown.self.prevent>
+            <button v-for="(p,i) in panels" :key="p.id" class="panel-option" role="menuitemradio" tabindex="-1"
+              :aria-checked="active===p.id" :aria-keyshortcuts="tabShortcut(i)" @keydown="tabMenuKeys($event, i)" @click="focusPanel(p.id)">
+              <component :is="icons[p.id]" :size="17"/>{{ p.title }}<Check v-if="active===p.id" :size="14" aria-hidden="true"/>
+              <kbd v-if="tabShortcut(i)" aria-hidden="true">Alt + {{ i+1 }}</kbd>
+            </button>
+          </div>
+        </div>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
           <button v-if="active !== 'symbols' && active !== 'git' && active !== 'usage'" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
@@ -532,12 +576,6 @@ async function toggleCompact() {
           <span v-for="panel in panels" :key="panel.id"><component :is="icons[panel.id]" :size="17"/></span>
         </div>
       </nav>
-      <dialog ref="tabMenu" class="panel-menu" aria-label="全部页签">
-        <header class="drawer-header"><h2>全部页签</h2><button class="icon-btn" aria-label="关闭" @click="tabMenu?.close()"><X :size="16"/></button></header>
-        <button class="panel-option" v-for="(p,i) in panels" :key="p.id" :aria-pressed="active===p.id" @click="focusPanel(p.id)">
-          <component :is="icons[p.id]" :size="17"/>{{ p.title }}<kbd v-if="tabShortcut(i)">Alt + {{i+1}}</kbd>
-        </button>
-      </dialog>
       <div v-if="opacityPopover" class="opacity-popover" @keydown.esc="opacityPopover = false">
         <label>窗口透明度 <input v-model.number="data.settings.opacity" type="range" min="0.6" max="1" step="0.01"> {{ Math.round(data.settings.opacity * 100) }}%</label>
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
@@ -550,7 +588,9 @@ async function toggleCompact() {
           @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
           @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
         <LaunchPanel v-show="active === 'launch'" />
-        <slot name="usage" :visible="active === 'usage' && !compact" />
+        <slot name="usage" :visible="active === 'usage' && !compact">
+          <UsagePanel :visible="active === 'usage' && !compact" />
+        </slot>
         <GitPanel :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" v-model="data.git" @notify="showToast" />
         <ReminderPanel v-show="active === 'reminder'" :items="data.reminders" @notify="(text, undo) => showToast(text, undo)" @test-notification="testNotification" />
         <SymbolPanel v-show="active === 'symbols'" v-model:groups="data.symbolGroups" :key="data.settings.dataDir" :copied="copied" :copy-entry="entry => performCopy(entry.value, undefined, entry.starColor ?? entry.circleColor)" />

@@ -1,0 +1,23 @@
+<style>
+  body { background:#eef0f3; color:#22242a }
+  header { box-sizing:border-box; min-height:54px; padding:8px clamp(10px,3vw,38px); gap:16px; flex-wrap:wrap }
+  header strong { white-space:nowrap }
+  nav { display:flex; align-items:center; padding:3px; border-radius:9px; background:#f0f1f3; gap:3px }
+  nav a,#theme { display:inline-flex; align-items:center; justify-content:center; min-width:33px; height:30px; border-radius:6px;
+    color:#45484e; text-decoration:none; font-size:13px; font-weight:600 }
+  nav a:first-child { padding:0 12px }
+  nav a:hover,#theme:hover { background:#e1e3e6 }
+  nav a[aria-current] { background:#28292d; color:#fff }
+  #theme { cursor:pointer; padding:0 10px; background:white; border:1px solid #d4d6d9; margin-left:auto; height:33px }
+  header label { margin-left:0 }
+  body.compare label { display:none }
+  body.compare main { padding:0; position:relative }
+  body.compare iframe { position:absolute; inset:0; width:100% !important; height:100% !important; border-radius:0; box-shadow:none }
+  @media(max-width:660px) { header { gap:7px } header strong { display:none } }
+  @media(max-width:460px) { nav a { min-width:26px } }
+</style>
+<nav aria-label="子待办设计方案">
+  <a href="#all">五版对比</a>
+  <a href="#A">A</a><a href="#B">B</a><a href="#C">C</a><a href="#D">D</a><a href="#E">E</a>
+</nav>
+<button id="theme">切换主题</button>

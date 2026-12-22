@@ -33,7 +33,7 @@ async function main() {
     return await tab.getAttribute('aria-label') || await tab.innerText()
   }
   await page.keyboard.press('ArrowLeft')
-  if (await selectedTitle() !== '路径') throw new Error('未聚焦页签时左键未循环')
+  if (await selectedTitle() !== '用量') throw new Error('未聚焦页签时左键未循环')
   await page.locator('.widget-footer').click()
   await page.keyboard.press('ArrowRight')
   if (await selectedTitle() !== '待办') throw new Error('未聚焦页签时右键未循环')
@@ -48,6 +48,8 @@ async function main() {
     if (await selectedTitle() !== title) throw new Error('快捷键未切换到' + title)
   }
   await page.keyboard.up('Alt')
+  await page.keyboard.press('ArrowRight')
+  if (await selectedTitle() !== '用量') throw new Error('路径右侧应为用量')
   await page.keyboard.press('ArrowRight')
   if (await selectedTitle() !== '待办') throw new Error('快捷键切换后方向键未循环')
 

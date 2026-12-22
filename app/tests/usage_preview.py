@@ -1,4 +1,4 @@
-"""用 Edge 验证两份离线预览。传入 --capture 时更新指引中的两张用量插图。"""
+"""用 Edge 验证两份离线预览。传入 --capture 时更新指引中的三张用量插图。"""
 from pathlib import Path
 import sys
 
@@ -36,11 +36,14 @@ def exercise(page):
     frame = page.frame_locator("iframe")
     page.goto((DEMO / "preview.html").as_uri())
     tabs = frame.get_by_role("tab")
-    expect(tabs).to_have_count(9)
+    expect(tabs).to_have_count(10)
     tabs.last.click()
-    expect(tabs.last).to_have_attribute("aria-label", "路径")
-    expect(tabs.last).to_have_attribute("aria-keyshortcuts", "Alt+9")
-    expect(frame.locator(".usage-panel")).to_have_count(0)
+    expect(tabs.last).to_have_attribute("aria-label", "用量")
+    assert tabs.last.get_attribute("aria-keyshortcuts") is None
+    expect(frame.locator(".start")).to_contain_text("尚未读取用量")
+    button(frame, "刷新用量").click()
+    expect(frame.locator(".bill").first).to_contain_text("$1.722")
+    expect(tabs.nth(8)).to_have_attribute("aria-keyshortcuts", "Alt+9")
 
     page.goto((DEMO / "usage-preview.html").as_uri())
     expect(tabs).to_have_count(10)
@@ -48,8 +51,12 @@ def exercise(page):
     expect(usage).to_have_attribute("aria-selected", "true")
     assert usage.get_attribute("aria-keyshortcuts") is None
     button(frame, "全部页签").click()
-    expect(button(frame, "用量")).to_be_visible()
+    expect(frame.get_by_role("menuitemradio", name="用量", checked=True)).to_be_visible()
     page.keyboard.press("Escape")
+    expect(frame.locator(".start")).to_contain_text("尚未读取用量")
+    check_layout(frame)
+    capture(page, "usage-start")
+    button(frame, "刷新用量").click()
     rows = frame.locator(".session")
     groups = frame.locator(".distribution")
     summary = frame.locator(".bill").first
@@ -59,6 +66,7 @@ def exercise(page):
     expect(summary).to_contain_text("78.9%")
     expect(rows).to_have_count(2)
     expect(frame.locator("#token-detail")).to_contain_text("450,000")
+    expect(button(frame, "刷新用量").locator("svg path").nth(1)).to_be_attached()
     capture(page, "usage-overview")
 
     for theme in ["深色", "浅色"]:
@@ -132,7 +140,7 @@ def exercise(page):
     expect(frame.locator(".empty-state:visible")).to_contain_text("暂无本机会话")
     page.select_option("#scene", "failed")
     expect(frame.get_by_role("alert")).to_contain_text("保留上次结果")
-    button(frame, "重试").click()
+    button(frame, "刷新").click()
     expect(page.locator("#scene")).to_have_value("normal")
     expect(frame.get_by_role("alert")).to_have_count(0)
     page.emulate_media(reduced_motion="reduce")

@@ -24,19 +24,52 @@ def exercise(page):
     def capture(name):
         if '--capture' in sys.argv:
             page.mouse.move(0, 0)
-            page.locator('iframe').screenshot(path=APP / 'design' / 'guide' / (name + '.png'), animations='disabled')
+            page.locator('iframe').screenshot(path=APP / 'design' / 'guide' / (name + '.png'), animations='disabled',
+                                              scale='device' if 'options' in name else 'css')
 
     def layout():
-        assert frame.locator('.tasks').evaluate("""pane => {
-          const boxes = [pane, ...pane.querySelectorAll('.widget-toolbar,.widget-body,.todo-card,.step,.category,dialog[open]')]
+        assert frame.locator('.pane.tasks').evaluate("""pane => {
+          const boxes = [pane, ...pane.querySelectorAll('.widget-toolbar,.widget-body,.todo-card,.steps,.step,.category,dialog[open]')]
           return boxes.every(el => el.scrollWidth <= el.clientWidth + 1)
         }""")
 
     page.goto((DEMO / 'preview.html').as_uri())
-    expect(frame.get_by_role('tab')).to_have_count(9)
+    expect(frame.get_by_role('tab')).to_have_count(10)
     expect(frame.locator('.tasks .progress')).to_contain_text('清单进度')
     expect(button('管理分组')).to_have_count(0)
     page.goto((DEMO / 'todo-preview.html').as_uri())
+    gallery = frame.locator('.comparison')
+    expect(page.locator('nav a[aria-current]')).to_have_text('A')
+    expect(frame.locator('.pane.tasks .steps').first).to_be_visible()
+    page.locator('nav a[href="#all"]').click()
+    expect(gallery).to_be_visible()
+    expect(gallery.locator('article')).to_have_count(5)
+    page.set_viewport_size({'width': 1200, 'height': 730})
+    capture('todo-options')
+    for code in 'ABCDE':
+        card = gallery.locator(f'[data-style="{code}"]')
+        expect(card.locator('.step')).to_have_count(1 if code == 'C' else 3)
+        card.get_by_role('checkbox', name='完成 标注交互稿改动').click()
+        expect(card.locator('.step-count')).to_contain_text('2/3')
+        if code == 'C':
+            expect(card.get_by_text('发出评审邀请')).to_be_visible()
+            card.get_by_role('button', name='上一项').click()
+            expect(card.get_by_text('标注交互稿改动')).to_be_visible()
+        card.get_by_role('button', name='添加子待办').click()
+        child = card.get_by_label('子待办内容')
+        assert card.locator('.compose').evaluate('form => form.clientWidth >= 250 && form.clientHeight < 50')
+        child.fill('预订会议室')
+        child.press('Enter')
+        child.press('Escape')
+        expect(card.locator('.step-count')).to_contain_text('2/4')
+    button('重置示例').click()
+    page.locator('#theme').click()
+    expect(frame.locator('html')).to_have_attribute('data-theme', 'light')
+    capture('todo-options-light')
+    page.locator('#theme').click()
+    page.set_viewport_size({'width': 1100, 'height': 886})
+    gallery.locator('a').first.click()
+    expect(gallery).to_be_hidden()
     progress = frame.locator('.tasks .progress strong')
     expect(progress).to_have_text('2 / 6')
     expect(check('完成 准备新版评审')).to_have_js_property('indeterminate', True)
@@ -48,7 +81,15 @@ def exercise(page):
             button('保存设置').click()
         for size in ['360', '950', '380']:
             page.select_option('#size', size)
-            layout()
+            for code in 'BCDEA':
+                page.locator(f'nav a[href="#{code}"]').click()
+                expect(frame.locator('.pane.tasks .task-row').first).to_have_attribute('data-style', code)
+                layout()
+            steps = frame.locator('.pane.tasks .steps').first
+            expect(steps.locator('.step')).to_have_count(3)
+            expect(steps).to_have_css('border-top-width', '1px')
+            expect(steps).to_have_css('border-radius', '9px')
+            assert steps.evaluate('el => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)"')
             button('管理分组').click()
             expect(frame.get_by_label('分组名称')).to_be_focused()
             layout()
@@ -58,6 +99,10 @@ def exercise(page):
     button('添加子待办').click()
     child = frame.get_by_label('子待办内容')
     child.fill('预订会议室')
+    page.locator('nav a[href="#D"]').click()
+    expect(child).to_have_value('预订会议室')
+    page.locator('nav a[href="#A"]').click()
+    expect(child).to_have_value('预订会议室')
     capture('todo-subtask')
     frame.get_by_role('tab', name='提示词').click()
     frame.get_by_role('tab', name='待办').click()
@@ -142,6 +187,6 @@ def exercise(page):
 
 with sync_playwright() as api:
     browser = api.chromium.launch(channel='msedge')
-    exercise(browser.new_page(viewport={'width': 1100, 'height': 886}, locale='zh-CN'))
+    exercise(browser.new_page(viewport={'width': 1100, 'height': 886}, device_scale_factor=2, locale='zh-CN'))
     print('Edge', browser.version, 'todo preview OK')
     browser.close()
