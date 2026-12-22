@@ -1,0 +1,309 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Copy, Folder, Link2, MessageSquareText,
+  Pencil, Plus, Search, Tag, Trash2, X } from 'lucide-vue-next'
+import { agents, tags, useNotebook, type Agent, type Draft, type Session } from './drafts'
+import './reading.css'
+
+const props = defineProps<{ visible: boolean }>()
+const emit = defineEmits<{ collapse:[], copy:[value:string], notify:[message:string, undo?:()=>void] }>()
+const { book, status, queue, save } = useNotebook()
+const current = computed(() => book.value.drafts.find(d => d.key === book.value.editing))
+const query = ref('')
+const filter = ref<Agent | ''>('')
+const folded = ref(new Set<string>())
+const list = ref<HTMLElement>()
+const drawers = ref<HTMLElement>()
+const groups = computed(() => [...new Set(book.value.drafts.map(d => d.group.trim() || '未分组'))])
+const results = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  const matches = book.value.drafts.filter(d => {
+    if (filter.value && !d.sessions.some(s => s.agent === filter.value)) return false
+    const contains = (value: string) => value.toLowerCase().includes(term)
+    return !term || [d.title, d.group, d.tags].some(contains)
+      || d.sessions.some(s => contains(s.agent) || contains(s.id) || contains(s.text))
+  }).sort((a,b) => b.updated - a.updated)
+  const grouped = new Map<string, Draft[]>()
+  for (const d of matches) {
+    const name = d.group.trim() || '未分组'
+    if (!grouped.has(name)) grouped.set(name, [])
+    grouped.get(name)!.push(d)
+  }
+  return grouped
+})
+const count = computed(() => [...results.value.values()].reduce((n, rows) => n + rows.length, 0))
+const searching = computed(() => !!query.value.trim() || !!filter.value)
+const searchFolded = ref(new Set<string>())
+const collapsed = computed(() => searching.value ? searchFolded.value : folded.value)
+watch([query, filter], () => searchFolded.value.clear())
+function toggleGroup(group:string) {
+  if (!collapsed.value.delete(group)) collapsed.value.add(group)
+}
+function time(value: number) {
+  const date = new Date(value)
+  return date.toDateString() === new Date().toDateString()
+    ? date.toTimeString().slice(0,5) : (date.getMonth()+1) + ' 月 ' + date.getDate() + ' 日'
+}
+function preview(d: Draft) {
+  return d.sessions.find(s => s.text.trim())?.text.trim().slice(0,150).replace(/\n+/g, ' · ') || '还没有正文'
+}
+function sources(d: Draft) {
+  return [...new Set(d.sessions.map(s => s.agent))].join(' · ')
+}
+
+function changed() {
+  if (current.value) current.value.updated = Date.now()
+  queue(true)
+}
+function remember(s: Session, event: Event) {
+  const field = event.target as HTMLTextAreaElement
+  if (!field.clientHeight) return
+  s.start = field.selectionStart
+  s.end = field.selectionEnd
+  s.top = field.scrollTop
+  queue()
+}
+function rememberOffset() {
+  if (!drawers.value?.clientHeight) return
+  book.value.offset = drawers.value.scrollTop
+  queue()
+}
+function resume(reveal = false) {
+  const area = drawers.value
+  if (!area || !props.visible || !current.value) return
+  const s = current.value.sessions[book.value.expanded]
+  const field = area.querySelector('textarea')
+  area.scrollTop = book.value.offset
+  if (!s || !field) return
+  // 选区可能已滚出视口。先设选区再聚焦，避免浏览器强制滚到光标。
+  const top = s.top ?? 0
+  field.setSelectionRange(s.start ?? 0, s.end ?? 0)
+  field.focus({preventScroll:true})
+  field.scrollTop = top
+  // Edge 在鼠标唤回后的首次绘制仍会滚到选区。
+  const start = field.selectionStart
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (document.activeElement === field && field.selectionStart === start) field.scrollTop = top
+  }))
+  if (reveal) field.closest('article')?.scrollIntoView({block:'nearest'})
+}
+onMounted(() => resume())
+watch(() => props.visible, visible => {
+  if (!visible) save()
+  else nextTick(() => resume())
+})
+function expand(index:number) {
+  book.value.expanded = index
+  queue()
+  nextTick(() => resume(true))
+}
+function enter(d: Draft) {
+  book.value.editing = d.key
+  book.value.offset = 0
+  expand(0)
+}
+function escapeEditor(event: KeyboardEvent) {
+  if (event.isComposing || !current.value || link.value?.open || metadata.value?.open) return
+  event.preventDefault()
+  emit('collapse')
+}
+function back() {
+  const key = book.value.editing
+  book.value.editing = ''
+  queue()
+  save()
+  nextTick(() => {
+    const previous = document.getElementById('draft-' + key)
+    const target = previous || document.getElementById('new-draft')
+    target?.focus({preventScroll:true})
+    if (previous && list.value) {
+      const row = previous.getBoundingClientRect()
+      const box = list.value.getBoundingClientRect()
+      if (row.top < box.top || row.bottom > box.bottom) previous.scrollIntoView({block:'nearest'})
+    }
+  })
+}
+
+const link = ref<HTMLDialogElement>()
+const metadata = ref<HTMLDialogElement>()
+const agent = ref<Agent>('Codex')
+const sessionId = ref('')
+const editingIndex = ref(-1)
+const initialGroup = ref('')
+const duplicate = computed(() => current.value?.sessions.some((s,i) =>
+  i !== editingIndex.value && s.agent === agent.value && s.id === sessionId.value.trim()))
+function associate(index = -1, group = '') {
+  const session = current.value?.sessions[index]
+  editingIndex.value = index
+  initialGroup.value = group
+  agent.value = session?.agent ?? (filter.value || 'Codex')
+  sessionId.value = session?.id || ''
+  link.value?.showModal()
+  nextTick(() => link.value?.querySelector('input')?.select())
+}
+function connect() {
+  const id = sessionId.value.trim()
+  if (!id || duplicate.value) return
+  link.value?.close()
+  const session = {agent:agent.value, id, text:''}
+  const d = current.value
+  if (!d) {
+    const draft = { key:crypto.randomUUID(), title:'', group:initialGroup.value, tags:'',
+      updated:Date.now(), sessions:[session] }
+    book.value.drafts.unshift(draft)
+    query.value = filter.value = ''
+    folded.value.delete(draft.group || '未分组')
+    enter(draft)
+  } else if (editingIndex.value < 0) {
+    d.sessions.push(session)
+    expand(d.sessions.length - 1)
+  } else {
+    Object.assign(d.sessions[editingIndex.value], {agent:agent.value, id})
+    expand(editingIndex.value)
+  }
+  changed()
+}
+function removeSession() {
+  const d = current.value!
+  const index = editingIndex.value
+  if (d.sessions.length < 2 || index < 0) return
+  link.value?.close()
+  const [removed] = d.sessions.splice(index,1)
+  expand(Math.min(index,d.sessions.length-1))
+  changed()
+  emit('notify','已移除会话和对应正文', () => {
+    d.sessions.splice(index,0,removed)
+    if (current.value === d) expand(index)
+    queue(true)
+  })
+}
+function removeDraft() {
+  metadata.value?.close()
+  const d = current.value!
+  book.value.drafts.splice(book.value.drafts.indexOf(d),1)
+  back()
+  emit('notify','已删除草稿', () => {
+    book.value.drafts.push(d)
+    queue(true)
+  })
+}
+</script>
+
+<template>
+  <section class="pane reading" aria-label="阅读草稿" @keydown.esc="escapeEditor">
+    <div v-show="!current" class="pane library">
+      <div class="widget-toolbar">
+        <div class="input-row">
+          <label class="input-box"><Search :size="16"/>
+            <input v-model="query" type="search" aria-label="搜索草稿" placeholder="搜索标题、正文、标签或会话 ID">
+          </label>
+          <button id="new-draft" class="btn-primary" @click="associate()"><Plus :size="16"/>新建</button>
+        </div>
+        <div class="filters">
+          <button v-for="source in (['', ...agents] as const)" :key="source" :aria-pressed="filter===source" @click="filter=source">
+            {{ source || '全部' }}
+          </button>
+          <span>共 {{ count }} 篇</span>
+        </div>
+      </div>
+      <div ref="list" class="widget-body">
+        <section v-for="[group,rows] in results" :key="group" class="category">
+          <h2>
+            <button :aria-expanded="!collapsed.has(group)" @click="toggleGroup(group)">
+              <ChevronDown :size="15"/>{{ group }} <small>{{ rows.length }}</small>
+            </button>
+            <button :aria-label="'在'+group+'新建'" @click="associate(-1,group)"><Plus :size="15"/></button>
+          </h2>
+          <div v-show="!collapsed.has(group)" class="card-list">
+            <button v-for="d in rows" :id="'draft-'+d.key" :key="d.key" class="draft-card" @click="enter(d)">
+              <span class="line"><strong>{{ d.title.trim() || '未命名草稿' }}</strong><time>{{ time(d.updated) }}</time></span>
+              <span class="excerpt">{{ preview(d) }}</span>
+              <span class="line foot">
+                <MessageSquareText :size="14"/>{{ sources(d) }}<span v-if="d.sessions.length>1">({{ d.sessions.length }})</span>
+                <span class="labels">{{ tags(d.tags).map(t => '#'+t).join('  ') }}</span>
+              </span>
+            </button>
+          </div>
+        </section>
+        <p v-if="!results.size" class="empty-state">
+          <template v-if="searching">没有匹配的草稿。<button class="link-btn" @click="query=filter=''">清除筛选</button></template>
+          <template v-else>还没有阅读草稿，点「新建」关联第一个会话。</template>
+        </p>
+      </div>
+      <footer class="widget-footer">点击卡片继续写<span class="footer-separator"></span>草稿自动保存在本机</footer>
+    </div>
+
+    <template v-if="current">
+      <div class="edit-head">
+        <div class="line">
+          <button class="icon-btn" aria-label="返回草稿列表" title="返回列表" @click="back"><ArrowLeft :size="18"/></button>
+          <input v-model="current.title" class="draft-title" aria-label="标题" placeholder="未命名草稿" @input="changed">
+        </div>
+        <div class="line">
+          <button class="details" aria-label="编辑分组和标签" @click="metadata?.showModal()">
+            <Folder :size="14"/><span>{{ current.group.trim() || '未分组' }}</span>
+            <Tag :size="13"/><span>{{ tags(current.tags).join(' · ') || '加标签' }}</span><Pencil :size="12"/>
+          </button>
+          <button class="add-session" @click="associate()"><Plus :size="15"/>关联会话</button>
+        </div>
+      </div>
+      <div ref="drawers" class="sessions" @scroll="rememberOffset">
+        <article v-for="(s,i) in current.sessions" :key="s.agent+s.id" :class="{expanded:book.expanded===i}">
+          <div class="session-head">
+            <button class="summary" :aria-expanded="book.expanded===i" :title="s.id" @click="expand(book.expanded===i ? -1 : i)">
+              <ChevronDown v-if="book.expanded===i" :size="16"/><ChevronRight v-else :size="16"/>
+              <b>{{ s.agent }}</b><code>{{ s.id.length>16 ? s.id.slice(0,7)+'…'+s.id.slice(-5) : s.id }}</code>
+              <small v-if="book.expanded!==i">{{ s.text.length }} 字</small>
+            </button>
+            <button class="icon-btn" title="复制会话 ID" aria-label="复制会话 ID" @click="emit('copy',s.id)"><Copy :size="14"/></button>
+            <button class="icon-btn" title="编辑关联会话" aria-label="编辑关联会话" @click="associate(i)"><Pencil :size="14"/></button>
+          </div>
+          <textarea v-if="book.expanded===i" v-model="s.text" :aria-label="s.agent+' 正文'" spellcheck="false"
+            placeholder="粘贴会话片段，或写下阅读时的想法…" @input="changed(); remember(s,$event)"
+            @select="remember(s,$event)" @selectionchange="remember(s,$event)" @scroll="remember(s,$event)" @blur="remember(s,$event)"/>
+        </article>
+      </div>
+      <footer v-if="status!=='error'" class="save-state">
+        <span role="status"><Check v-if="status==='saved'" :size="14"/>{{ status==='saved' ? '已自动保存' : '保存中…' }}</span>
+        <span>{{ current.sessions.length }} 个会话 · 共 {{ current.sessions.reduce((n,s) => n+s.text.length,0) }} 字</span>
+      </footer>
+    </template>
+    <div v-if="status==='error'" class="save-state form-error" role="alert">本地保存失败，请先复制正文备份<button class="link-btn" @click="save">重试</button></div>
+
+    <dialog ref="link" class="panel-menu" aria-labelledby="session-heading">
+      <form @submit.prevent="connect">
+        <header class="drawer-header">
+          <h2 id="session-heading">{{ editingIndex>=0 ? '编辑关联会话' : current ? '关联会话' : '关联第一个会话' }}</h2>
+          <button type="button" class="icon-btn" aria-label="关闭" @click="link?.close()"><X :size="16"/></button>
+        </header>
+        <div class="sources">
+          <button v-for="source in agents" :key="source" type="button" :aria-pressed="agent===source" @click="agent=source">
+            <Check v-if="agent===source" :size="14"/>{{ source }}
+          </button>
+        </div>
+        <label class="field">会话 ID
+          <input v-model="sessionId" spellcheck="false" :placeholder="'粘贴 '+agent+' 会话 ID'">
+        </label>
+        <p v-if="duplicate" class="form-error" role="alert">这篇草稿已关联该会话。</p>
+        <p v-else class="hint">每个会话有独立的正文，可随时添加其他会话。</p>
+        <div class="drawer-actions">
+          <button v-if="editingIndex>=0 && current && current.sessions.length>1" type="button" class="remove" @click="removeSession"><Trash2 :size="14"/>移除会话</button>
+          <button class="secondary-btn" type="button" @click="link?.close()">取消</button>
+          <button class="btn-primary" :disabled="!sessionId.trim() || duplicate"><Link2 :size="15"/>{{ editingIndex>=0 ? '更新关联' : current ? '添加会话' : '开始写' }}</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog ref="metadata" class="panel-menu" aria-label="分组和标签" @close="save">
+      <template v-if="current">
+        <header class="drawer-header"><h2>分组和标签</h2><button class="icon-btn" aria-label="关闭" @click="metadata?.close()"><X :size="16"/></button></header>
+        <label class="field">分组<input v-model="current.group" list="groups" placeholder="选择或输入新分组" @input="changed"></label>
+        <datalist id="groups"><option v-for="group in groups" :key="group">{{ group }}</option></datalist>
+        <label class="field">标签<input v-model="current.tags" placeholder="用空格或逗号分隔" @input="changed" @keydown.enter="!$event.isComposing && metadata?.close()"></label>
+        <div class="drawer-actions">
+          <button class="remove" @click="removeDraft"><Trash2 :size="14"/>删除草稿</button>
+          <button class="btn-primary" @click="metadata?.close()">完成</button>
+        </div>
+      </template>
+    </dialog>
+  </section>
+</template>
