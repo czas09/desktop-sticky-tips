@@ -56,7 +56,7 @@ def smoke(page):
     page.goto(os.getenv("STICKY_TIPS_TEST_URL", "http://127.0.0.1:1420/"))
     page.set_default_timeout(4000)
     expect(page.locator(".todo-title").first).to_have_text("外部版本 1")
-    expect(page.locator(".symbol-key,.library,.launch-list,.reminder-pane")).to_have_count(0)
+    expect(page.locator(".symbol-key,.library,.launch,.usage-panel,.reading,.reminder-pane")).to_have_count(0)
     assert not page.evaluate("hasClock()")
     page.clock.run_for(55000)
     assert page.evaluate("counts.checks === 0 && counts.lists === 0")
@@ -109,7 +109,8 @@ def smoke(page):
     page.locator("#tab-launch").click()
     page.locator("#tab-todo").click()
     page.locator("#tab-launch").click()
-    assert page.evaluate("counts.lists === 1 && !hasClock()")
+    expect(page.locator(".launch")).to_be_visible()
+    assert page.evaluate("counts.lists === 0 && !hasClock()")
 
 
 if __name__ == "__main__":

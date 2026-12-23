@@ -36,17 +36,19 @@ def exercise(page):
     frame = page.frame_locator("iframe")
     page.goto((DEMO / "preview.html").as_uri())
     tabs = frame.get_by_role("tab")
-    expect(tabs).to_have_count(10)
-    tabs.last.click()
-    expect(tabs.last).to_have_attribute("aria-label", "用量")
+    expect(tabs).to_have_count(11)
+    expect(tabs.last).to_have_attribute("aria-label", "阅读草稿")
     assert tabs.last.get_attribute("aria-keyshortcuts") is None
+    tabs.nth(9).click()
+    expect(tabs.nth(9)).to_have_attribute("aria-label", "用量")
+    assert tabs.nth(9).get_attribute("aria-keyshortcuts") is None
     expect(frame.locator(".start")).to_contain_text("尚未读取用量")
     button(frame, "刷新用量").click()
     expect(frame.locator(".bill").first).to_contain_text("$1.722")
     expect(tabs.nth(8)).to_have_attribute("aria-keyshortcuts", "Alt+9")
 
     page.goto((DEMO / "usage-preview.html").as_uri())
-    expect(tabs).to_have_count(10)
+    expect(tabs).to_have_count(11)
     usage = frame.get_by_role("tab", name="用量")
     expect(usage).to_have_attribute("aria-selected", "true")
     assert usage.get_attribute("aria-keyshortcuts") is None
@@ -120,6 +122,8 @@ def exercise(page):
     button(frame, "返回").press("Alt+Digit9")
     expect(frame.locator("#tab-path")).to_have_attribute("aria-selected", "true")
     page.keyboard.press("End")
+    expect(frame.locator("#tab-reading")).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("ArrowLeft")
     expect(button(frame, "返回")).to_be_visible()
     button(frame, "最小化到桌面小窗").click()
     frame.locator(".compact-restore").click()

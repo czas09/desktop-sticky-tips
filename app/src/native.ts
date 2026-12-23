@@ -13,6 +13,7 @@ const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
 export const desktopMode = desktop
 const previewKey = import.meta.env.MODE === 'usage-preview' ? 'sticky-tips-usage-preview' : 'sticky-tips-preview'
+const readingKey = import.meta.env.MODE === 'usage-preview' ? browserKey + '.usage-preview' : browserKey
 export type Snapshot = { resumeReading?: boolean, dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
 export type LaunchOutcome = { url: string, started: boolean }
@@ -50,7 +51,7 @@ export function accept(raw: Raw) {
   return { ...normalizeSnapshot(raw), resumeReading:raw.resumeReading }
 }
 export function readingStore(): ReadingStore {
-  if (!desktop) return browserReadingStore()
+  if (!desktop) return browserReadingStore(readingKey)
   // 绑定挂载时的数据目录，旧页签的延迟写入不能落到新库。
   const database = uid
   return {
@@ -61,7 +62,7 @@ export function readingStore(): ReadingStore {
 export async function load(): Promise<Snapshot> {
   if (desktop) return accept(await invoke<Raw>('load_data'))
   const snapshot = normalizeSnapshot({ dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
-  try { snapshot.resumeReading = JSON.parse(localStorage.getItem(browserKey) ?? 'null')?.view?.resume }
+  try { snapshot.resumeReading = JSON.parse(localStorage.getItem(readingKey) ?? 'null')?.view?.resume }
   catch { /* 草稿读取错误仅在进入页签时报告 */ }
   return snapshot
 }

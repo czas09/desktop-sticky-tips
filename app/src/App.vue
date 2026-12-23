@@ -165,7 +165,7 @@ async function initialize() {
 }
 // 外部写入通过事件通知。只有窗口内容可见时才低频补查，避免空闲时反复打开两个 SQLite 库。
 const canRefresh = computed(() => desktopMode && ready.value && workspaceVisible.value &&
-  !busySettings.value && !saveError.value)
+  !busySettings.value && !tabMenuOpen.value && !saveError.value)
 let refreshing = false
 let refreshPending = false
 let lastCheck = 0
