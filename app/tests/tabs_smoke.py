@@ -6,7 +6,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 URL = os.environ.get('STICKY_TIPS_TEST_URL', 'http://127.0.0.1:1420/')
-TABS = '待办 提示词 网址 常用指令 字符 启动 提醒 Git 路径 用量'.split()
+TABS = '待办 提示词 网址 常用指令 字符 启动 提醒 Git 路径 用量 阅读草稿'.split()
 NATIVE = r"""
 window.isTauri = true
 const root = 'D:/demo'
@@ -119,7 +119,7 @@ def tab_highlight(page, theme):
     page.keyboard.press('Alt+Digit1')
     bar.get_by_role('tab', name='字符', exact=True).hover()
     page.keyboard.press('End')
-    target = bar.get_by_role('tab', name='用量', exact=True)
+    target = bar.get_by_role('tab', name='阅读草稿', exact=True)
     expect(target).to_be_focused()
     expect(target).to_have_attribute('aria-selected', 'true')
     highlight = bar.locator('.tab-highlight')
@@ -151,7 +151,7 @@ def tab_menu(page):
     tab(page, 'Git')
     trigger.click()
     expect(trigger).to_have_attribute('aria-expanded', 'true')
-    expect(items).to_have_count(10)
+    expect(items).to_have_count(len(TABS))
     expect(items.nth(7)).to_have_attribute('aria-checked', 'true')
     expect(items.nth(7)).to_be_focused()
     expect(items.nth(7)).to_have_attribute('aria-keyshortcuts', 'Alt+8')
@@ -219,7 +219,7 @@ def layout(page):
                 if i <= 9:
                     page.keyboard.press(f'Alt+Digit{i}')
                 else:
-                    page.locator('#tab-path').press('End')
+                    page.keyboard.press('ArrowRight')
                 expect(page.get_by_role('tab', name=name, exact=True)).to_have_attribute('aria-selected', 'true')
                 expect(page.locator('.workspace > .pane:visible')).to_have_count(1)
                 if name == '字符':
@@ -266,6 +266,35 @@ def symbols(page):
     button(page, '复制 双引号').click()
     expect(page.get_by_text('剪贴板暂不可用', exact=False)).to_be_visible()
     expect(recent.first).to_have_text('《》')
+
+
+def prompt_preview(page):
+    tab(page, '提示词')
+    button(page, '新建').click()
+    editor = page.get_by_role('dialog')
+    title = '提示词长标题' * 12
+    text = '保留换行和缩进\n\n' + '  多行内容\n' * 20 + '末尾{{结论}}'
+    editor.get_by_label('标题', exact=True).fill(title)
+    editor.get_by_label('正文', exact=True).fill(text)
+    button(editor, '保存').click()
+    card = page.locator('.copy-card').filter(has_text=title)
+    preview = card.locator('.snippet-body')
+    lines = 'e => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight))'
+    for width, height, limit in [(360, 380, 2), (380, 800, 4)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        assert card.locator('.entry-name').evaluate(lines) == 2
+        assert preview.evaluate(lines) == limit
+    preview.click()
+    assert clipboard(page) == text
+    preview.click(modifiers=['Shift'])
+    card.get_by_label('结论').fill('通过')
+    preview.evaluate('e => e.scrollTop = e.scrollHeight')
+    expect(preview.locator('mark')).to_be_in_viewport()
+    button(card, '复制填写结果').click()
+    assert clipboard(page) == text.replace('{{结论}}', '通过')
+    button(card, '填变量').click()
+    assert preview.evaluate(lines) == 4
+    assert preview.evaluate('e => e.scrollTop') == 0
 
 
 def library(page):
@@ -430,7 +459,7 @@ if __name__ == '__main__':
     with sync_playwright() as api:
         browser = api.chromium.launch(channel=os.getenv('STICKY_TIPS_TEST_BROWSER', 'msedge'))
         print(browser.version)
-        for test in (desktop, launch_editor, layout, symbols, library, reminder_short_month, bookmark_privacy):
+        for test in (desktop, launch_editor, layout, symbols, prompt_preview, library, reminder_short_month, bookmark_privacy):
             ctx = browser.new_context(viewport={'width': 380, 'height': 740})
             page = ctx.new_page()
             page.set_default_timeout(4000)

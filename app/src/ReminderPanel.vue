@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onReminderFired } from './native'
-import { computed, nextTick, ref, onBeforeUnmount } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Bell, CalendarClock, Check, Plus, Trash2, X } from 'lucide-vue-next'
 import {
   isValidReminderTime, nextOccurrenceDetail, repeatLabel, todayDate, weekdayFull, weekdayNames,
@@ -20,7 +20,7 @@ type Draft = {
   enabled: boolean
 }
 
-const props = defineProps<{ items: ReminderItem[] }>()
+const props = defineProps<{ items: ReminderItem[], active: boolean }>()
 const emit = defineEmits<{
   notify: [message: string, undo?: () => void]
   'test-notification': []
@@ -31,14 +31,19 @@ const draft = ref<Draft | null>(null)
 const error = ref('')
 const clock = ref(new Date())
 const refresh = () => { clock.value = new Date() }
-const tick = window.setInterval(refresh, 15000)
-const fired = onReminderFired(refresh)
-window.addEventListener('focus',refresh)
-onBeforeUnmount(()=>{
-  window.clearInterval(tick)
-  window.removeEventListener('focus',refresh)
-  void fired.then(stop=>stop())
-})
+// 这里只更新预览文字，实际到点通知始终由桌面端调度。
+watch(() => props.active, (active, _, cleanup) => {
+  if (!active) return
+  refresh()
+  const tick = window.setInterval(refresh, 15000)
+  const fired = onReminderFired(refresh)
+  window.addEventListener('focus',refresh)
+  cleanup(() => {
+    window.clearInterval(tick)
+    window.removeEventListener('focus',refresh)
+    void fired.then(stop=>stop())
+  })
+}, { immediate:true })
 const upcoming = computed(() => {
   let best: { item:ReminderItem, at:number, text:string } | undefined
   for (const item of props.items) {

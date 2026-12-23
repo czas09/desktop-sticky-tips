@@ -8,7 +8,7 @@ import { clipboardWrite, desktopMode } from './native'
 import { commitMarkers, parseTrees, layout, type Commit, type Snapshot } from './gitGraph'
 import type { AppData } from './model'
 
-const props = defineProps<{ visible: boolean }>()
+const props = defineProps<{ visible: boolean, workspaceVisible: boolean }>()
 const config = defineModel<AppData['git']>()
 const emit = defineEmits<{ notify: [message: string] }>()
 const current = computed(() => config.value?.current ?? '')
@@ -197,7 +197,7 @@ async function syncMain() {
     if (!alive) return
     const time = new Date().toLocaleTimeString()
     syncStatus.value = Object.fromEntries(targets.map(p => [p, results[p] || time + ' 已同步']))
-    if (results[current.value] === '' && props.visible && view.value !== 'detail') await refresh()
+    if (results[current.value] === '' && props.visible && props.workspaceVisible && view.value !== 'detail') await refresh()
   } catch {
     syncStatus.value = Object.fromEntries(targets.map(p => [p, '同步任务失败']))
   } finally {
@@ -215,7 +215,7 @@ watch(() => props.visible, visible => {
   if (!visible || !desktopMode) return
   if (view.value !== 'settings') void refresh()
   timer = window.setInterval(() => {
-    if (!document.hidden && view.value !== 'settings') void refresh()
+    if (props.workspaceVisible && view.value !== 'settings') void refresh()
   }, 5 * 60 * 1000)
 }, { immediate: true })
 onUnmounted(() => { alive = false; clearInterval(timer) })

@@ -5,6 +5,7 @@ import { readText, writeHtml, writeText } from '@tauri-apps/plugin-clipboard-man
 import { open } from '@tauri-apps/plugin-dialog'
 import { sendNotification } from '@tauri-apps/plugin-notification'
 import type { AppData, AppSettings, LaunchProject } from './model'
+import { browserKey, browserReadingStore, type ReadingStore } from './reading'
 
 import { extendSymbols, defaultSymbolGroups, grayCircle, grayCircleFilter, withSymbolDefaults } from './symbols'
 
@@ -12,7 +13,8 @@ const desktop = isTauri()
 /** 浏览器预览模式下没有原生能力，一键启动不可用。 */
 export const desktopMode = desktop
 const previewKey = import.meta.env.MODE === 'usage-preview' ? 'sticky-tips-usage-preview' : 'sticky-tips-preview'
-export type Snapshot = { dataDir: string, data: AppData | null }
+const readingKey = import.meta.env.MODE === 'usage-preview' ? browserKey + '.usage-preview' : browserKey
+export type Snapshot = { resumeReading?: boolean, dataDir: string, data: AppData | null }
 export type PageMetadata = { title: string | null, faviconUrl: string | null }
 export type LaunchOutcome = { url: string, started: boolean }
 
@@ -26,7 +28,7 @@ function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
     launchProjects: data.launchProjects ?? [], paths: data.paths ?? [], commands: data.commands ?? [], reminders: data.reminders ?? [], symbolGroups } }
 }
 
-type Raw = StoredSnapshot & { uid: string, seq: number, versions: Record<string, Record<string, number>> }
+type Raw = StoredSnapshot & { resumeReading?: boolean, uid: string, seq: number, versions: Record<string, Record<string, number>> }
 type Row = { kind: string, key: string, pos: number, value: unknown }
 let uid = ''
 let sequence = 0
@@ -46,19 +48,37 @@ export function accept(raw: Raw) {
   sequence = raw.seq
   versions = raw.versions
   baseline = rows(structuredClone(raw.data))
-  return normalizeSnapshot(raw)
+  return { ...normalizeSnapshot(raw), resumeReading:raw.resumeReading }
 }
-export const load = async (): Promise<Snapshot> => desktop ? accept(await invoke<Raw>('load_data'))
-  : normalizeSnapshot({ dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
+export function readingStore(): ReadingStore {
+  if (!desktop) return browserReadingStore(readingKey)
+  // 绑定挂载时的数据目录，旧页签的延迟写入不能落到新库。
+  const database = uid
+  return {
+    load: () => invoke('load_reading', {uid:database}),
+    write: (changes, view) => invoke('save_reading', {uid:database, changes, view})
+  }
+}
+export async function load(): Promise<Snapshot> {
+  if (desktop) return accept(await invoke<Raw>('load_data'))
+  const snapshot = normalizeSnapshot({ dataDir: '', data: JSON.parse(localStorage.getItem(previewKey) ?? 'null') })
+  try { snapshot.resumeReading = JSON.parse(localStorage.getItem(readingKey) ?? 'null')?.view?.resume }
+  catch { /* 草稿读取错误仅在进入页签时报告 */ }
+  return snapshot
+}
 export const readLatest = async () => {
   if (await invoke<number>('data_sequence') === sequence) return null
   const raw = await invoke<Raw>('load_data')
   return raw.uid === uid && raw.seq !== sequence ? raw : null
 }
-export async function onChanges(fn: () => void, warn: () => void) {
-  const changes = await listen('data-changed', fn)
+export async function onChanges(fn: () => void, warn: () => void, visible: (shown:boolean) => void) {
+  const changes = await listen<{ uid: string, seq: number | null }>('data-changed', ({ payload }) => {
+    if (payload?.uid === uid && payload.seq === sequence) return
+    fn()
+  })
   const errors = await listen('schedule-error', warn)
-  return () => { changes(); errors() }
+  const visibility = await listen<boolean>('workspace-visible', event => visible(event.payload))
+  return () => { changes(); errors(); visibility() }
 }
 export const save = async (data: AppData) => {
   if (!desktop) return localStorage.setItem(previewKey, JSON.stringify(data))

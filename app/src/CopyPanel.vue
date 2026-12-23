@@ -107,7 +107,7 @@ function forget(id:string) {
   if (selected.value===id) selected.value=''
   values.delete(id)
 }
-watch(()=> props.items.map(row=>[row.id,'content' in row ? row.content : ''] as const), (rows,old) => {
+if (props.kind === 'prompt') watch(()=> props.items.map(row=>[row.id,'content' in row ? row.content : ''] as const), (rows,old) => {
   const current = new Map(rows)
   for (const [id,body] of old) if (current.get(id)!==body) forget(id)
 })
@@ -150,7 +150,7 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
           </button>
           <button :title="'在'+section.name+'新建'" :aria-label="'在'+section.name+'新建'" @click="emit('create',section.name)"><Plus :size="16"/></button>
         </h2>
-        <SortedGroup v-show="!folded.includes(section.name)" @move="(from,to)=>moveItem(items,section.items,from,to)">
+        <SortedGroup v-if="!folded.includes(section.name)" @move="(from,to)=>moveItem(items,section.items,from,to)">
           <article v-for="item in section.items" :id="cardId(item.id)" :key="item.id" class="copy-card sortable-item"
             :class="{ 'is-copied': copied.has(item.id) }" :data-pin="String(item.pinned)">
             <div class="entry-head">
@@ -160,7 +160,7 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
                   <img v-if="item.faviconUrl?.startsWith('data:image/') && !failedIcons.has(item.faviconUrl)" :src="item.faviconUrl" alt="" @error="failedIcons.add(item.faviconUrl!)">
                   <template v-else>{{item.iconText || item.title.slice(0,2).toUpperCase()}}</template>
                 </span>
-                <span class="entry-name">
+                <span class="entry-name" :class="{ 'prompt-preview': kind==='prompt' }">
                   <Pin v-if="item.pinned" :size="12" class="pin-mark" aria-label="置顶"/> {{item.title}}
                   <small v-if="'url' in item">{{item.url}}</small>
                   <small v-else-if="isPath" class="local-path">{{item.content}}</small>
@@ -183,7 +183,7 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
                 </button>
               </div>
               <template v-else-if="!isPath">
-                <button class="snippet-body" @click="copy(item,$event.shiftKey)" title="点击复制原文">
+                <button class="snippet-body prompt-preview" @click="copy(item,$event.shiftKey)" title="点击复制原文">
                   <template v-for="(part,i) in item.content.split(/(\{\{[^{}\n]+\}\})/)" :key="i"><mark v-if="i%2">{{selected===item.id && fields[part.slice(2,-2).trim()] || part}}</mark><template v-else>{{part}}</template></template>
                 </button>
                 <form v-if="selected===item.id" class="inline-fill" @submit.prevent="emit('copy',item,fillVariables(item.content,fields))">

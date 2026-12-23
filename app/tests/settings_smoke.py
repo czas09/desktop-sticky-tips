@@ -50,6 +50,8 @@ def smoke(page):
     def click(name):
         page.get_by_role('button', name=name, exact=True).click()
 
+    # 提醒页首次打开才订阅，切换数据目录时仍须注销旧库的监听。
+    page.get_by_role('tab', name='提醒', exact=True).click()
     click('设置')
     dialog = page.get_by_role('dialog', name='窗口设置')
     expect(dialog.get_by_role('button', name='常规')).to_be_focused()
@@ -57,7 +59,7 @@ def smoke(page):
     page.keyboard.press('Shift+Tab')
     expect(dialog.get_by_role('button', name='取消')).to_be_focused()
     click('页签')
-    for title in ['提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git', '路径', '用量']:
+    for title in ['提示词', '网址', '常用指令', '字符', '启动', '提醒', 'Git', '路径', '用量', '阅读草稿']:
         click('显示' + title)
     expect(dialog.get_by_role('button', name='显示待办')).to_be_disabled()
     click('恢复默认')

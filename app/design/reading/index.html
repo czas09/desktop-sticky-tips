@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>阅读草稿 · 桌面小贴士交互原型</title>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { createApp } from 'vue'
+    import { mockIPC } from '@tauri-apps/api/mocks'
+    import '../../../styles/theme-tokens.css'
+    import '../../../styles/components.css'
+    import '../../src/desktop.css'
+    import '../../src/panels.css'
+    import Preview from './Preview.vue'
+
+    mockIPC(cmd => {
+      if (cmd !== 'git_read') throw new Error('仅演示本地交互')
+      return '@@ -1 +1 @@\n-旧版本\n+预览版本'
+    })
+    createApp(Preview).mount('#app')
+  </script>
+</body>
+</html>

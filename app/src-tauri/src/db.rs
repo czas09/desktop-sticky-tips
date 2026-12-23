@@ -324,6 +324,12 @@ impl Db {
         Ok(snapshot)
     }
 
+    #[cfg(test)]
+    pub(crate) fn activate_for_test(root: &Path, directory: &Path) -> Result<Self> {
+        Self::activate(root, directory)?;
+        Self::open(root)
+    }
+
     fn activate(root: &Path, directory: &Path) -> Result<(V, Vec<crate::reminder::Reminder>)> {
         let db = Self::connect(root, Some(directory))?;
         let snapshot = db.preflight()?;
@@ -376,7 +382,7 @@ impl Db {
                 json!(row.get::<_, i64>(2)?)
         }
         Ok(
-            json!({"data":data,"versions":versions,"dataDir":self.dir,"uid":self.uid,"seq":seq(&self.sql)?}),
+            json!({"data":data,"resumeReading":crate::reading::should_resume(&self.sql)?,"versions":versions,"dataDir":self.dir,"uid":self.uid,"seq":seq(&self.sql)?}),
         )
     }
 }
@@ -749,7 +755,7 @@ mod tests {
     }
 }
 
-fn backup(db: &Db, parent: &Path) -> Result<PathBuf> {
+pub(crate) fn backup(db: &Db, parent: &Path) -> Result<PathBuf> {
     let dir = parent.join(format!("StickyTips-{}-{}", now(), &id()[..8]));
     fs::create_dir(&dir)?;
     let dest = dir.join(FILE);
@@ -799,6 +805,7 @@ pub fn directory_summary(
         if file.try_exists()? {
             let c = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let count: i64 = c.query_row("SELECT count(*) FROM records", [], |r| r.get(0))?;
+            let count = count + crate::reading::count(&c)?;
             Ok(format!(
                 "目标库已有 {count} 条记录（含设置），将加载目标库。"
             ))

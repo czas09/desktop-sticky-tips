@@ -8,6 +8,7 @@ mod git;
 mod launcher;
 mod metadata;
 mod paths;
+mod reading;
 mod reminder;
 mod storage;
 mod tools;
@@ -86,6 +87,8 @@ fn main() {
             db::directory_summary,
             db::data_sequence,
             db::load_data,
+            reading::load_reading,
+            reading::save_reading,
             db::apply_changes,
             db::change_data_directory,
             metadata::page_metadata,
