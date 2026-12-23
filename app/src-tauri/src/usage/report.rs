@@ -13,10 +13,29 @@ pub struct Status {
     pub pending: usize,
     pub unsupported: usize,
 }
+// 发布后只需汇总字段。去重键和检查点留在索引，明细单价按页计算。
 pub struct Item {
     pub channel: Channel,
-    pub call: Call,
-    pub quote: price::Quote,
+    pub at: i64,
+    pub model: Arc<str>,
+    pub basis: Arc<str>,
+    pub counts: Counts,
+    pub reasoning: Option<u64>,
+    pub unknown: bool,
+    pub cost: Option<u64>,
+}
+impl Item {
+    pub fn quote(&self) -> price::Quote {
+        price::quote(&self.model, self.counts, !self.unknown)
+    }
+}
+fn shared(pool: &mut HashSet<Arc<str>>, text: &str) -> Arc<str> {
+    if let Some(value) = pool.get(text) {
+        return value.clone();
+    }
+    let value = Arc::<str>::from(text);
+    pool.insert(value.clone());
+    value
 }
 #[derive(Default)]
 pub struct Report {
@@ -143,25 +162,38 @@ impl Report {
             status,
             ..Default::default()
         };
-        for (_, (b, c, at)) in owned {
-            let mut call = c.clone();
-            call.at = at;
-            if call.model.is_empty() {
-                call.model = "未识别的模型".into()
-            }
-            let quote = price::quote(&call.model, call.counts, !call.unknown);
-            report
-                .sessions
-                .entry(b.session.clone())
+        drop((turns, checks, intervals, confirmed));
+        let mut groups = HashMap::<&str, Vec<_>>::new();
+        for (b, c, at) in owned.into_values() {
+            groups
+                .entry(&b.session)
                 .or_default()
-                .push(Item {
-                    channel: b.channel,
-                    call,
-                    quote,
-                });
+                .push((at, c, b.channel));
         }
-        for items in report.sessions.values_mut() {
-            items.sort_by(|a, b| (a.call.at, &a.call.key).cmp(&(b.call.at, &b.call.key)))
+        let mut pool = HashSet::new();
+        for (session, mut calls) in groups {
+            calls.sort_unstable_by_key(|(at, c, _)| (*at, &c.key));
+            let items = calls
+                .into_iter()
+                .map(|(at, c, channel)| {
+                    let model = if c.model.is_empty() {
+                        "未识别的模型"
+                    } else {
+                        &c.model
+                    };
+                    Item {
+                        channel,
+                        at,
+                        model: shared(&mut pool, model),
+                        basis: shared(&mut pool, &c.basis),
+                        counts: c.counts,
+                        reasoning: c.reasoning,
+                        unknown: c.unknown,
+                        cost: price::quote(model, c.counts, !c.unknown).cost,
+                    }
+                })
+                .collect();
+            report.sessions.insert(session.to_owned(), items);
         }
         report
     }
@@ -181,22 +213,29 @@ struct Sum {
     #[serde(skip)]
     prompt: u64,
 }
+fn add_group(groups: &mut BTreeMap<String, Sum>, name: &str, item: &Item) {
+    if let Some(sum) = groups.get_mut(name) {
+        sum.add(item);
+    } else {
+        groups.entry(name.into()).or_default().add(item);
+    }
+}
 impl Sum {
     fn add(&mut self, i: &Item) {
         self.count += 1;
-        for (dst, n) in self.counts.iter_mut().zip(i.call.counts) {
+        for (dst, n) in self.counts.iter_mut().zip(i.counts) {
             *dst += n;
             self.tokens += n
         }
-        if i.call.unknown {
+        if i.unknown {
             self.unknown += 1
         } else {
-            self.read += i.call.counts[1];
-            self.prompt += i.call.counts[..3].iter().sum::<u64>();
+            self.read += i.counts[1];
+            self.prompt += i.counts[..3].iter().sum::<u64>();
             self.hit = (self.prompt > 0)
                 .then(|| ((self.read as f64 * 1000.) / self.prompt as f64).round() / 10.);
         }
-        if let Some(cost) = i.quote.cost {
+        if let Some(cost) = i.cost {
             self.cost += cost as u128
         } else {
             self.missing += 1
@@ -276,7 +315,10 @@ impl Query {
         self.source
             .as_ref()
             .is_none_or(|s| s == item.channel.source())
-            && self.model.as_ref().is_none_or(|s| s == &item.call.model)
+            && self
+                .model
+                .as_deref()
+                .is_none_or(|s| s == item.model.as_ref())
     }
     fn page<T>(&self, mut rows: Vec<T>) -> (Vec<T>, Option<usize>) {
         let start = self.cursor.unwrap_or(0).min(rows.len());
@@ -331,9 +373,9 @@ fn row<'a>(id: &str, items: impl Iterator<Item = &'a Item>) -> Option<Row> {
     for i in items {
         sum.add(i);
         channel = i.channel;
-        at = i.call.at;
-        if !models.contains(&i.call.model) {
-            models.push(i.call.model.clone())
+        at = i.at;
+        if !models.iter().any(|m| m == i.model.as_ref()) {
+            models.push(i.model.to_string())
         }
     }
     (sum.count > 0).then(|| Row {
@@ -354,12 +396,12 @@ impl Report {
         let mut models = BTreeMap::<String, Sum>::new();
         let mut list = Vec::new();
         for (id, items) in &self.sessions {
-            let items = &items[items.partition_point(|i| i.call.at < from)
-                ..items.partition_point(|i| i.call.at < to)];
+            let items = &items
+                [items.partition_point(|i| i.at < from)..items.partition_point(|i| i.at < to)];
             for i in items {
                 summary.add(i);
-                sources.entry(i.channel.source().into()).or_default().add(i);
-                models.entry(i.call.model.clone()).or_default().add(i);
+                add_group(&mut sources, i.channel.source(), i);
+                add_group(&mut models, &i.model, i);
             }
             if let Some(r) = row(id, items.iter().filter(|i| q.matches(i))) {
                 list.push(r)
@@ -393,20 +435,20 @@ impl Report {
             .sessions
             .get(id)?
             .iter()
-            .filter(|i| (from..to).contains(&i.call.at) && q.matches(i))
+            .filter(|i| (from..to).contains(&i.at) && q.matches(i))
             .collect();
         let row = row(id, items.iter().copied())?;
         let (page, next) = q.page(items);
         let calls = page
             .into_iter()
             .map(|i| Line {
-                at: i.call.at / 1000,
-                model: i.call.model.clone(),
-                counts: i.call.counts,
-                reasoning: i.call.reasoning,
-                basis: i.call.basis.clone(),
-                unknown: i.call.unknown,
-                quote: i.quote.clone(),
+                at: i.at / 1000,
+                model: i.model.to_string(),
+                counts: i.counts,
+                reasoning: i.reasoning,
+                basis: i.basis.to_string(),
+                unknown: i.unknown,
+                quote: i.quote(),
             })
             .collect();
         Some(Detail { row, calls, next })

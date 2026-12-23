@@ -308,6 +308,30 @@ impl Index {
         entries.sort_by_key(|e| (e.modified, e.rank, &e.data.session));
         Report::build(entries.into_iter().map(|e| &e.data), self.status.clone())
     }
+    // 解析源文件时不持有数据库写锁。提交成功后才替换内存里的上次有效结果。
+    fn store_entries(&mut self, pending: &mut Vec<(String, Entry)>) -> Result<()> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let tx = self.db.transaction()?;
+        {
+            let mut insert =
+                tx.prepare("INSERT OR REPLACE INTO files VALUES (?1,?2,?3,?4,?5,?6)")?;
+            for (id, entry) in pending.iter() {
+                insert.execute(params![
+                    id,
+                    entry.root,
+                    entry.stamp,
+                    entry.modified.to_string(),
+                    entry.rank,
+                    serde_json::to_vec(&entry.data)?
+                ])?;
+            }
+        }
+        tx.commit()?;
+        self.files.extend(pending.drain(..));
+        Ok(())
+    }
     pub fn scan(
         &mut self,
         roots: &Roots,
@@ -370,26 +394,15 @@ impl Index {
         self.status.total = queue.len();
         emit(self, false);
         let mut last = Instant::now();
+        let mut pending = Vec::new();
         for (rank, mut f) in queue {
             if !active() {
+                self.store_entries(&mut pending)?;
                 return Ok(());
             }
             match f.read(&self.keys) {
                 Ok(data) => {
-                    let tx = self.db.transaction()?;
-                    tx.execute(
-                        "INSERT OR REPLACE INTO files VALUES (?1,?2,?3,?4,?5,?6)",
-                        params![
-                            f.id,
-                            f.root,
-                            f.stamp,
-                            f.modified.to_string(),
-                            rank,
-                            serde_json::to_vec(&data)?
-                        ],
-                    )?;
-                    tx.commit()?;
-                    self.files.insert(
+                    pending.push((
                         f.id,
                         Entry {
                             root: f.root,
@@ -398,16 +411,21 @@ impl Index {
                             stamp: f.stamp,
                             data,
                         },
-                    );
+                    ));
                 }
                 Err(_) => self.status.failed[f.root] += 1,
             }
             self.status.done += 1;
-            if self.status.done == 1 || last.elapsed().as_millis() > 450 {
+            let notify = self.status.done == 1 || last.elapsed().as_millis() > 450;
+            if pending.len() >= 32 || notify {
+                self.store_entries(&mut pending)?;
+            }
+            if notify {
                 emit(self, true);
                 last = Instant::now()
             }
         }
+        self.store_entries(&mut pending)?;
         let tx = self.db.transaction()?;
         for id in remove {
             let root = self.files[&id].root;
@@ -426,4 +444,36 @@ impl Index {
         emit(self, true);
         Ok(())
     }
+}
+
+#[test]
+fn failed_batch_keeps_memory_and_disk_in_sync() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("index.sqlite3");
+    let mut index = Index::open(&path)?;
+    let entry = |id: &str| {
+        (
+            id.to_owned(),
+            Entry {
+                root: 0,
+                stamp: "test".into(),
+                modified: 1,
+                rank: 0,
+                data: Batch::default(),
+            },
+        )
+    };
+    let mut pending = vec![entry("first"), entry("second")];
+    index.db.execute_batch(
+        "CREATE TEMP TRIGGER fail_batch BEFORE INSERT ON files
+        WHEN NEW.id='second' BEGIN SELECT RAISE(ABORT,'write failed'); END;",
+    )?;
+    assert!(index.store_entries(&mut pending).is_err());
+    assert!(index.files.is_empty());
+    assert!(Index::open(&path)?.files.is_empty());
+    index.db.execute_batch("DROP TRIGGER fail_batch")?;
+    index.store_entries(&mut pending)?;
+    assert_eq!(index.files.len(), 2);
+    assert_eq!(Index::open(&path)?.files.len(), 2);
+    Ok(())
 }
