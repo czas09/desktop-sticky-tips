@@ -2,15 +2,17 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 
 export const agents = ['Codex', 'Antigravity'] as const
 export type Agent = typeof agents[number]
-export interface Session {
-  agent: Agent
-  id: string
+export interface Body {
   text: string
   start?: number
   end?: number
   top?: number
 }
-export interface Draft {
+export interface Session extends Body {
+  agent: Agent
+  id: string
+}
+export interface Draft extends Body {
   key: string
   title: string
   group: string
@@ -21,7 +23,7 @@ export interface Draft {
 export interface Notebook {
   drafts: Draft[]
   editing: string
-  expanded: number
+  expanded: number | 'note'
   offset: number
 }
 
@@ -29,8 +31,9 @@ export function tags(value: string) {
   return [...new Set(value.split(/[\s,，、#]+/).filter(Boolean))]
 }
 
-type Position = Pick<Session, 'start' | 'end' | 'top'>
-type View = Omit<Notebook, 'drafts'> & { positions: Position[], resume: boolean }
+type Position = Pick<Body, 'start' | 'end' | 'top'>
+type View = Omit<Notebook, 'drafts'> & { positions: Position[], notePosition?: Position, resume: boolean }
+const position = ({start,end,top}: Position): Position => ({start,end,top})
 export interface ReadingStore {
   load(): Promise<{ drafts: Draft[], view?: View | null }>
   write(changes: { key: string, draft?: Draft }[], view: View): Promise<void>
@@ -70,13 +73,16 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
     status.value = 'loading'
     try {
       const { drafts, view } = await store.load()
+      // 旧版没有笔记正文，保留原有会话下标与各自的阅读位置。
+      for (const d of drafts) d.text ??= ''
       const draft = drafts.find(d => d.key === view?.editing)
       if (draft && view) {
+        if (view.notePosition) Object.assign(draft, position(view.notePosition))
         draft.sessions.forEach((s,i) => {
           const pos = view.positions?.[i]
           if (pos) Object.assign(s,{start:pos.start,end:pos.end,top:pos.top})
         })
-        book.value = {drafts, editing:draft.key, expanded:view.expanded, offset:view.offset}
+        book.value = {drafts, editing:draft.key, expanded:draft.sessions.length ? view.expanded : 'note', offset:view.offset}
       } else book.value.drafts = drafts
       status.value = 'saved'
       if (draft && active() !== view?.resume) queue()
@@ -98,16 +104,19 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
     while (dirty) {
       dirty = false
       const {drafts, editing, expanded, offset} = book.value
-      const positions = drafts.find(d => d.key === editing)?.sessions.map(
-        ({start,end,top}) => ({start,end,top})) ?? []
+      const current = drafts.find(d => d.key === editing)
+      const positions = current?.sessions.map(position) ?? []
+      const notePosition = current && position(current)
       const changes = [...keys].map(key => {
         const d = drafts.find(row => row.key === key)
-        const draft = d && {...d, sessions:d.sessions.map(({agent,id,text}) => ({agent,id,text}))}
-        return {key, draft}
+        if (!d) return {key}
+        const {title, group, tags, updated, text} = d
+        const sessions = d.sessions.map(({agent,id,text}) => ({agent,id,text}))
+        return {key, draft:{key, title, group, tags, updated, text, sessions}}
       })
       keys.clear()
       try {
-        await store.write(changes, {editing, expanded, offset, positions, resume:!!editing && active()})
+        await store.write(changes, {editing, expanded, offset, positions, notePosition, resume:!!editing && active()})
       } catch {
         for (const {key} of changes) keys.add(key)
         dirty = true

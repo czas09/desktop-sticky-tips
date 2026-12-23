@@ -21,7 +21,7 @@ with sync_playwright() as api:
         page.goto(url)
         panel = page.locator(".reading")
         return (page, panel, panel.locator(".draft-card"), panel.locator("textarea"),
-                panel.get_by_label("会话 ID", exact=True), panel.locator(".summary"), panel.get_by_label("搜索草稿"))
+                panel.get_by_label("会话 ID", exact=True), panel.locator(".summary").filter(has=page.locator("code")), panel.get_by_label("搜索草稿"))
 
     page, panel, cards, field, session, headers, search = open_preview()
 
@@ -41,9 +41,14 @@ with sync_playwright() as api:
     expect(cards).to_have_count(4)
     capture("list")
     button("新建").click()
-    expect(button("开始写")).to_be_disabled()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    expect(field).to_be_focused()
+    expect(panel.locator(".save-state")).to_contain_text("已自动保存")
     capture("new")
-    page.keyboard.press("Escape")
+    button("编辑分组和标签").click()
+    button("删除草稿").click()
+    page.reload()
+    expect(cards).to_have_count(4)
     for w, h in [(380, 800), (950, 720), (360, 380)]:
         page.set_viewport_size({"width": w, "height": h})
         if w == 950:
@@ -65,7 +70,12 @@ with sync_playwright() as api:
             button("切换主题").click()
 
     page.set_viewport_size({"width": 380, "height": 800})
-    button("新建").click()
+    button("在源码阅读新建").click()
+    expect(field).to_be_focused()
+    expect(button("编辑分组和标签")).to_contain_text("源码阅读")
+    field.fill("保留这段笔记")
+    button("关联会话").click()
+    expect(button("添加会话")).to_be_disabled()
     page.locator("dialog[open]").get_by_text("Antigravity").click()
     session.fill("  example-001  ")
     page.keyboard.press("Enter")
@@ -123,7 +133,7 @@ with sync_playwright() as api:
     expect(button("添加会话")).to_be_disabled()
     page.keyboard.press("Escape")
     button("返回草稿列表").click()
-    for word in ["长文测试", "阅读笔记", "流程", "example-002", "保留缩进"]:
+    for word in ["保留这段笔记", "长文测试", "阅读笔记", "流程", "example-002", "保留缩进"]:
         search.fill(word)
         expect(cards).to_have_count(1)
     search.fill("没有这种内容")

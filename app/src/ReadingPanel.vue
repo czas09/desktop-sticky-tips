@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Copy, Folder, Link2, MessageSquareText,
   Pencil, Plus, Search, Tag, Trash2, X } from 'lucide-vue-next'
-import { agents, tags, useNotebook, type Agent, type Draft, type Session, type ReadingStore } from './reading'
+import { agents, tags, useNotebook, type Agent, type Draft, type Body, type ReadingStore } from './reading'
 import './reading.css'
 
 const props = defineProps<{ active: boolean, visible: boolean, store: () => ReadingStore }>()
@@ -12,6 +12,14 @@ const search = ref<HTMLInputElement>()
 const title = ref<HTMLInputElement>()
 let lastField: 'body' | 'title' = 'body'
 const current = computed(() => book.value.drafts.find(d => d.key === book.value.editing))
+const sections = computed(() => {
+  const draft = current.value
+  if (!draft) return []
+  return [
+    {index:'note' as const, body:draft, session:null},
+    ...draft.sessions.map((session,index) => ({index, body:session, session}))
+  ]
+})
 defineExpose({ save, status, focusSearch: () => search.value?.focus(), editing: computed(() => !!current.value) })
 const query = ref('')
 const filter = ref<Agent | ''>('')
@@ -24,7 +32,7 @@ const results = computed(() => {
   const matches = book.value.drafts.filter(d => {
     if (filter.value && !d.sessions.some(s => s.agent === filter.value)) return false
     const contains = (value: string) => value.toLowerCase().includes(term)
-    return !term || [d.title, d.group, d.tags].some(contains)
+    return !term || [d.title, d.group, d.tags, d.text].some(contains)
       || d.sessions.some(s => contains(s.agent) || contains(s.id) || contains(s.text))
   }).sort((a,b) => b.updated - a.updated)
   const grouped = new Map<string, Draft[]>()
@@ -49,7 +57,7 @@ function time(value: number) {
     ? date.toTimeString().slice(0,5) : (date.getMonth()+1) + ' 月 ' + date.getDate() + ' 日'
 }
 function preview(d: Draft) {
-  return d.sessions.find(s => s.text.trim())?.text.trim().slice(0,150).replace(/\n+/g, ' · ') || '还没有正文'
+  return (d.text.trim() || d.sessions.find(s => s.text.trim())?.text.trim())?.slice(0,150).replace(/\n+/g, ' · ') || '还没有正文'
 }
 function sources(d: Draft) {
   return [...new Set(d.sessions.map(s => s.agent))].join(' · ')
@@ -63,7 +71,7 @@ function changed() {
 // WebView2 在聚焦后的绘制过程中可能异步滚到选区，不能把这次滚动当作阅读进度。
 let restoring: HTMLTextAreaElement | undefined
 function cancelRestore() { restoring = undefined }
-function remember(s: Session, event: Event) {
+function remember(s: Body, event: Event) {
   const field = event.target as HTMLTextAreaElement
   if (!field.clientHeight || !props.visible) return
   if (restoring === field) return
@@ -81,7 +89,7 @@ function resume(reveal = false) {
   const area = drawers.value
   if (!area || !props.visible || !current.value || document.querySelector('dialog[open],.overlay')) return
   if (!reveal && document.activeElement?.matches('[role=tab]:focus-visible')) return
-  const s = current.value.sessions[book.value.expanded]
+  const s = book.value.expanded === 'note' ? current.value : current.value.sessions[book.value.expanded]
   const field = area.querySelector('textarea')
   area.scrollTop = book.value.offset
   if (!reveal && lastField === 'title') {
@@ -116,7 +124,7 @@ watch(() => props.visible, visible => {
   if (!visible) void save()
   else nextTick(() => resume())
 })
-function expand(index:number) {
+function expand(index:number | 'note') {
   lastField = 'body'
   book.value.expanded = index
   queue()
@@ -125,7 +133,7 @@ function expand(index:number) {
 function enter(d: Draft) {
   book.value.editing = d.key
   book.value.offset = 0
-  expand(0)
+  expand(d.sessions.length ? 0 : 'note')
 }
 function escapeEditor(event: KeyboardEvent) {
   if (event.isComposing || !current.value || link.value?.open || metadata.value?.open) return
@@ -154,33 +162,34 @@ const metadata = ref<HTMLDialogElement>()
 const agent = ref<Agent>('Codex')
 const sessionId = ref('')
 const editingIndex = ref(-1)
-const initialGroup = ref('')
+function createDraft(group = '') {
+  const draft: Draft = {
+    key:crypto.randomUUID(), title:'', group, tags:'', text:'', updated:Date.now(), sessions:[]
+  }
+  book.value.drafts.unshift(draft)
+  query.value = filter.value = ''
+  folded.value.delete(group || '未分组')
+  enter(draft)
+  changed()
+}
+
 const duplicate = computed(() => current.value?.sessions.some((s,i) =>
   i !== editingIndex.value && s.agent === agent.value && s.id === sessionId.value.trim()))
-function associate(index = -1, group = '') {
+function associate(index = -1) {
   const session = current.value?.sessions[index]
   editingIndex.value = index
-  initialGroup.value = group
   agent.value = session?.agent ?? (filter.value || 'Codex')
   sessionId.value = session?.id || ''
   link.value?.showModal()
   nextTick(() => link.value?.querySelector('input')?.select())
 }
 function connect() {
-  const id = sessionId.value.trim()
-  if (!id || duplicate.value) return
-  link.value?.close()
-  const session = {agent:agent.value, id, text:''}
   const d = current.value
-  if (!d) {
-    const draft = { key:crypto.randomUUID(), title:'', group:initialGroup.value, tags:'',
-      updated:Date.now(), sessions:[session] }
-    book.value.drafts.unshift(draft)
-    query.value = filter.value = ''
-    folded.value.delete(draft.group || '未分组')
-    enter(draft)
-  } else if (editingIndex.value < 0) {
-    d.sessions.push(session)
+  const id = sessionId.value.trim()
+  if (!d || !id || duplicate.value) return
+  link.value?.close()
+  if (editingIndex.value < 0) {
+    d.sessions.push({agent:agent.value, id, text:''})
     expand(d.sessions.length - 1)
   } else {
     Object.assign(d.sessions[editingIndex.value], {agent:agent.value, id})
@@ -191,10 +200,10 @@ function connect() {
 function removeSession() {
   const d = current.value!
   const index = editingIndex.value
-  if (d.sessions.length < 2 || index < 0) return
+  if (index < 0) return
   link.value?.close()
   const [removed] = d.sessions.splice(index,1)
-  expand(Math.min(index,d.sessions.length-1))
+  expand(d.sessions.length ? Math.min(index,d.sessions.length-1) : 'note')
   changed()
   emit('notify','已移除会话和对应正文', () => {
     const existing = d.sessions.find(s => s.agent === removed.agent && s.id === removed.id)
@@ -228,7 +237,7 @@ function removeDraft() {
           <label class="input-box"><Search :size="16"/>
             <input ref="search" v-model="query" type="search" aria-label="搜索草稿" placeholder="搜索标题、正文、标签或会话 ID">
           </label>
-          <button id="new-draft" class="btn-primary" @click="associate()"><Plus :size="16"/>新建</button>
+          <button id="new-draft" class="btn-primary" @click="createDraft()"><Plus :size="16"/>新建</button>
         </div>
         <div class="filters">
           <button v-for="source in (['', ...agents] as const)" :key="source" :aria-pressed="filter===source" @click="filter=source">
@@ -243,14 +252,14 @@ function removeDraft() {
             <button :aria-expanded="!collapsed.has(group)" @click="toggleGroup(group)">
               <ChevronDown :size="15"/>{{ group }} <small>{{ rows.length }}</small>
             </button>
-            <button :aria-label="'在'+group+'新建'" @click="associate(-1,group)"><Plus :size="15"/></button>
+            <button :aria-label="'在'+group+'新建'" @click="createDraft(group)"><Plus :size="15"/></button>
           </h2>
           <div v-show="!collapsed.has(group)" class="card-list">
             <button v-for="d in rows" :id="'draft-'+d.key" :key="d.key" class="draft-card" @click="enter(d)">
               <span class="line"><strong>{{ d.title.trim() || '未命名草稿' }}</strong><time>{{ time(d.updated) }}</time></span>
               <span class="excerpt">{{ preview(d) }}</span>
               <span class="line foot">
-                <MessageSquareText :size="14"/>{{ sources(d) }}<span v-if="d.sessions.length>1">({{ d.sessions.length }})</span>
+                <MessageSquareText v-if="d.sessions.length" :size="14"/>{{ sources(d) || '未关联会话' }}<span v-if="d.sessions.length>1">({{ d.sessions.length }})</span>
                 <span class="labels">{{ tags(d.tags).map(t => '#'+t).join('  ') }}</span>
               </span>
             </button>
@@ -258,7 +267,7 @@ function removeDraft() {
         </section>
         <p v-if="!results.size" class="empty-state">
           <template v-if="searching">没有匹配的草稿。<button class="link-btn" @click="query=filter=''">清除筛选</button></template>
-          <template v-else>还没有阅读草稿，点「新建」关联第一个会话。</template>
+          <template v-else>还没有阅读草稿，点「新建」开始写笔记。</template>
         </p>
       </div>
       <footer class="widget-footer" v-if="status!=='error'">点击卡片继续写<span class="footer-separator"></span>草稿自动保存在本机</footer>
@@ -279,25 +288,33 @@ function removeDraft() {
         </div>
       </div>
       <div ref="drawers" class="sessions" @scroll="rememberOffset">
-        <article v-for="(s,i) in current.sessions" :key="s.agent+s.id" :class="{expanded:book.expanded===i}">
-          <div class="session-head">
-            <button class="summary" :aria-expanded="book.expanded===i" :title="s.id" @click="expand(book.expanded===i ? -1 : i)">
-              <ChevronDown v-if="book.expanded===i" :size="16"/><ChevronRight v-else :size="16"/>
-              <b>{{ s.agent }}</b><code>{{ s.id.length>16 ? s.id.slice(0,7)+'…'+s.id.slice(-5) : s.id }}</code>
-              <small v-if="book.expanded!==i">{{ s.text.length }} 字</small>
+        <article v-for="{ index, body, session } in sections" :key="session ? session.agent + session.id : 'note'"
+          :class="{expanded:book.expanded===index}">
+          <div v-if="current.sessions.length" class="session-head">
+            <button class="summary" :aria-expanded="book.expanded===index" :title="session?.id"
+              @click="expand(book.expanded===index ? -1 : index)">
+              <ChevronDown v-if="book.expanded===index" :size="16"/><ChevronRight v-else :size="16"/>
+              <b>{{ session?.agent ?? '笔记正文' }}</b>
+              <code v-if="session">{{ session.id.length>16 ? session.id.slice(0,7)+'…'+session.id.slice(-5) : session.id }}</code>
+              <small v-if="book.expanded!==index">{{ body.text.length }} 字</small>
             </button>
-            <button class="icon-btn" title="复制会话 ID" aria-label="复制会话 ID" @click="emit('copy',s.id)"><Copy :size="14"/></button>
-            <button class="icon-btn" title="编辑关联会话" aria-label="编辑关联会话" @click="associate(i)"><Pencil :size="14"/></button>
+            <template v-if="session">
+              <button class="icon-btn" title="复制会话 ID" aria-label="复制会话 ID" @click="emit('copy',session.id)"><Copy :size="14"/></button>
+              <button class="icon-btn" title="编辑关联会话" aria-label="编辑关联会话" @click="associate(index)"><Pencil :size="14"/></button>
+            </template>
           </div>
-          <textarea v-if="book.expanded===i" @focus="lastField='body'" v-model="s.text" :aria-label="s.agent+' 正文'" spellcheck="false"
-            placeholder="粘贴会话片段，或写下阅读时的想法…" @input="cancelRestore(); changed(); remember(s,$event)"
+          <label v-else class="note-label" for="reading-note">笔记正文</label>
+          <textarea v-if="book.expanded===index" :id="session ? undefined : 'reading-note'" @focus="lastField='body'"
+            v-model="body.text" :aria-label="session ? session.agent+' 正文' : '笔记正文'" spellcheck="false"
+            :placeholder="session ? '粘贴会话片段，或写下阅读时的想法…' : '写下阅读时的想法…'"
+            @input="cancelRestore(); changed(); remember(body,$event)"
             @keydown="cancelRestore" @pointerdown="cancelRestore" @wheel.passive="cancelRestore"
-            @select="remember(s,$event)" @selectionchange="remember(s,$event)" @scroll="remember(s,$event)" @blur="remember(s,$event)"/>
+            @select="remember(body,$event)" @selectionchange="remember(body,$event)" @scroll="remember(body,$event)" @blur="remember(body,$event)"/>
         </article>
       </div>
       <footer v-if="status!=='error'" class="save-state">
         <span role="status"><Check v-if="status==='saved'" :size="14"/>{{ status==='saved' ? '已自动保存' : '保存中…' }}</span>
-        <span>{{ current.sessions.length }} 个会话 · 共 {{ current.sessions.reduce((n,s) => n+s.text.length,0) }} 字</span>
+        <span>{{ current.sessions.length }} 个会话 · 共 {{ current.sessions.reduce((n,s) => n+s.text.length,current.text.length) }} 字</span>
       </footer>
     </template>
     <div v-if="status==='error'" class="save-state form-error" role="alert">本地保存失败，请先复制正文备份<button class="link-btn" @click="save">重试</button></div>
@@ -305,7 +322,7 @@ function removeDraft() {
     <dialog ref="link" class="panel-menu" aria-labelledby="session-heading">
       <form @submit.prevent="connect">
         <header class="drawer-header">
-          <h2 id="session-heading">{{ editingIndex>=0 ? '编辑关联会话' : current ? '关联会话' : '关联第一个会话' }}</h2>
+          <h2 id="session-heading">{{ editingIndex>=0 ? '编辑关联会话' : '关联会话' }}</h2>
           <button type="button" class="icon-btn" aria-label="关闭" @click="link?.close()"><X :size="16"/></button>
         </header>
         <div class="sources">
@@ -319,9 +336,9 @@ function removeDraft() {
         <p v-if="duplicate" class="form-error" role="alert">这篇草稿已关联该会话。</p>
         <p v-else class="hint">只保存会话 ID 和你写的正文，不会读取会话内容。</p>
         <div class="drawer-actions">
-          <button v-if="editingIndex>=0 && current && current.sessions.length>1" type="button" class="remove" @click="removeSession"><Trash2 :size="14"/>移除会话</button>
+          <button v-if="editingIndex>=0" type="button" class="remove" @click="removeSession"><Trash2 :size="14"/>移除会话</button>
           <button class="secondary-btn" type="button" @click="link?.close()">取消</button>
-          <button class="btn-primary" :disabled="!sessionId.trim() || duplicate"><Link2 :size="15"/>{{ editingIndex>=0 ? '更新关联' : current ? '添加会话' : '开始写' }}</button>
+          <button class="btn-primary" :disabled="!sessionId.trim() || duplicate"><Link2 :size="15"/>{{ editingIndex>=0 ? '更新关联' : '添加会话' }}</button>
         </div>
       </form>
     </dialog>

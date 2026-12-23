@@ -77,10 +77,11 @@ fn validate(key: &str, draft: &Value) -> Result<()> {
     {
         return Err("阅读草稿格式无效".into());
     }
-    let sessions = draft["sessions"]
-        .as_array()
-        .filter(|v| !v.is_empty())
-        .ok_or("草稿缺少关联会话")?;
+    // 旧卡片只有会话正文。新卡片可以只写笔记，稍后再关联会话。
+    if draft.get("text").is_some_and(|text| !text.is_string()) {
+        return Err("笔记正文格式无效".into());
+    }
+    let sessions = draft["sessions"].as_array().ok_or("草稿会话列表无效")?;
     let mut seen = std::collections::HashSet::new();
     for s in sessions {
         let agent = s["agent"].as_str().ok_or("缺少会话来源")?;
@@ -149,6 +150,37 @@ pub async fn save_reading(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_note_survives_link_and_unlink() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let db = Db::open(root.path(), None)?;
+        let mut draft = json!({"key":"note","title":"","group":"随记","tags":"","updated":1,
+            "text":"先写的笔记","sessions":[]});
+        let save = |draft: &Value| {
+            write(
+                &db,
+                &db.uid,
+                vec![Change {
+                    key: "note".into(),
+                    draft: Some(draft.clone()),
+                }],
+                json!({"editing":"note", "expanded":"note", "resume":true}),
+            )
+        };
+        save(&draft)?;
+        assert_eq!(read(&db, &db.uid)?["drafts"][0], draft);
+        draft["sessions"] = json!([{"agent":"Codex","id":"sample","text":"单独的会话正文"}]);
+        save(&draft)?;
+        assert_eq!(read(&db, &db.uid)?["drafts"][0], draft);
+        draft["sessions"] = json!([]);
+        save(&draft)?;
+        let reopened = Db::open(root.path(), None)?;
+        assert_eq!(read(&reopened, &db.uid)?["drafts"][0], draft);
+        draft["text"] = json!(false);
+        assert!(save(&draft).is_err());
+        Ok(())
+    }
 
     #[test]
     fn long_drafts_and_view_survive_reopen_and_copy() -> Result<()> {
