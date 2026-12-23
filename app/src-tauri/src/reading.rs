@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn standalone_note_survives_link_and_unlink() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let db = Db::open(root.path(), None)?;
+        let db = Db::open(root.path())?;
         let mut draft = json!({"key":"note","title":"","group":"随记","tags":"","updated":1,
             "text":"先写的笔记","sessions":[]});
         let save = |draft: &Value| {
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(read(&db, &db.uid)?["drafts"][0], draft);
         draft["sessions"] = json!([]);
         save(&draft)?;
-        let reopened = Db::open(root.path(), None)?;
+        let reopened = Db::open(root.path())?;
         assert_eq!(read(&reopened, &db.uid)?["drafts"][0], draft);
         draft["text"] = json!(false);
         assert!(save(&draft).is_err());
@@ -190,7 +190,7 @@ mod tests {
             dir.join("sticky-tips.json"),
             json!({"version":1,"settings":{},"todos":[],"prompts":[],"bookmarks":[]}).to_string(),
         )?;
-        let db = Db::open(dir, None)?;
+        let db = Db::open(dir)?;
         assert!(!should_resume(&db.sql)?);
         assert_eq!(read(&db, &db.uid)?["drafts"], json!([]));
         let draft = json!({"key":"test","title":"","group":"笔记","tags":"测试","updated":1,
@@ -202,16 +202,16 @@ mod tests {
             draft: Some(draft.clone()),
         };
         write(&db, &db.uid, vec![change()], view.clone())?;
-        let db = Db::open(dir, None)?;
+        let db = Db::open(dir)?;
         assert!(should_resume(&db.sql)?);
         assert_eq!(db::seq(&db.sql)?, 0);
         assert_eq!(read(&db, &db.uid)?["drafts"][0], draft);
         assert_eq!(count(&db.sql)?, 1);
         let backup = db::backup(&db, dir)?;
-        let restored = Db::open(dir, Some(&backup))?;
+        let restored = Db::activate_for_test(dir, &backup)?;
         assert_eq!(read(&restored, &restored.uid)?, read(&db, &db.uid)?);
         let dest = tempfile::tempdir()?;
-        let copy = Db::open(dir, Some(dest.path()))?;
+        let copy = Db::activate_for_test(dir, dest.path())?;
         assert!(write(&copy, &db.uid, vec![change()], view.clone()).is_err());
         assert_eq!(read(&copy, &copy.uid)?, read(&db, &db.uid)?);
         let delete = || Change {

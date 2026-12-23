@@ -324,6 +324,12 @@ impl Db {
         Ok(snapshot)
     }
 
+    #[cfg(test)]
+    pub(crate) fn activate_for_test(root: &Path, directory: &Path) -> Result<Self> {
+        Self::activate(root, directory)?;
+        Self::open(root)
+    }
+
     fn activate(root: &Path, directory: &Path) -> Result<(V, Vec<crate::reminder::Reminder>)> {
         let db = Self::connect(root, Some(directory))?;
         let snapshot = db.preflight()?;
