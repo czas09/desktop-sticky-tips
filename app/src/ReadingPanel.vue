@@ -75,15 +75,17 @@ function remember(s: Body, event: Event) {
   const field = event.target as HTMLTextAreaElement
   if (!field.clientHeight || !props.visible) return
   if (restoring === field) return
+  if (s.start === field.selectionStart && s.end === field.selectionEnd && s.top === field.scrollTop) return
   s.start = field.selectionStart
   s.end = field.selectionEnd
   s.top = field.scrollTop
-  queue()
+  queue(undefined, true)
 }
 function rememberOffset() {
   if (!drawers.value?.clientHeight || !props.visible) return
+  if (book.value.offset === drawers.value.scrollTop) return
   book.value.offset = drawers.value.scrollTop
-  queue()
+  queue(undefined, true)
 }
 function resume(reveal = false) {
   const area = drawers.value

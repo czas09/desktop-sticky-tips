@@ -66,6 +66,7 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
   const status = ref<'loading' | 'loadError' | 'saved' | 'saving' | 'error'>('loading')
   let timer = 0
   let dirty = false
+  let savedView = ''
   const keys = new Set<string>()
   let writing: Promise<boolean> | undefined
 
@@ -73,6 +74,7 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
     status.value = 'loading'
     try {
       const { drafts, view } = await store.load()
+      savedView = JSON.stringify(view)
       // 旧版没有笔记正文，保留原有会话下标与各自的阅读位置。
       for (const d of drafts) d.text ??= ''
       const draft = drafts.find(d => d.key === view?.editing)
@@ -88,15 +90,17 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
       if (draft && active() !== view?.resume) queue()
     } catch { status.value = 'loadError' }
   }
-  function queue(key?: string) {
+  function queue(key?: string, positionOnly = false) {
     if (status.value === 'loading' || status.value === 'loadError') return
     dirty = true
     if (key) {
       keys.add(key)
       if (status.value !== 'error') status.value = 'saving'
     }
+    // 正文已有保存计划时，滚动和选区变化不能推迟它。
+    if (positionOnly && keys.size && timer) return
     clearTimeout(timer)
-    timer = window.setTimeout(save, 250)
+    timer = window.setTimeout(save, positionOnly ? 1000 : 250)
   }
 
   // 写入期间仍可编辑。失败时保留待写键，重试时重新取得最新正文和删除状态。
@@ -116,7 +120,12 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
       })
       keys.clear()
       try {
-        await store.write(changes, {editing, expanded, offset, positions, notePosition, resume:!!editing && active()})
+        const view = {editing, expanded, offset, positions, notePosition, resume:!!editing && active()}
+        const encoded = JSON.stringify(view)
+        if (changes.length || savedView !== encoded) {
+          await store.write(changes, view)
+          savedView = encoded
+        }
       } catch {
         for (const {key} of changes) keys.add(key)
         dirty = true
@@ -129,6 +138,7 @@ export function useNotebook(store: ReadingStore, active: () => boolean) {
   }
   async function save(): Promise<boolean> {
     clearTimeout(timer)
+    timer = 0
     if (writing) return writing
     if (!dirty) return true
     writing = drain().finally(() => { writing = undefined })

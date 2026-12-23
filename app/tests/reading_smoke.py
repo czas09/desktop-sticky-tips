@@ -102,8 +102,12 @@ def smoke(page):
     field.fill(text, timeout=20000)
     saved()
     changes = page.evaluate("stats.changes")
+    writes = page.evaluate("stats.writes")
     field.evaluate("e=>{e.setSelectionRange(121,131); e.scrollTop=1280}")
     page.wait_for_timeout(350)
+    assert page.evaluate("stats.writes") == writes
+    page.wait_for_function("JSON.parse(localStorage.db).view.positions[1].top===1280")
+    assert page.evaluate("stats.writes") == writes + 1
     assert page.evaluate("stats.changes") == changes
 
     def restored():

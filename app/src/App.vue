@@ -82,15 +82,27 @@ function applyTheme() {
   document.documentElement.dataset.shell = desktopMode ? 'native' : 'preview'
 }
 watch(effectiveTheme, applyTheme, { immediate: true })
-function dataCopy() { return JSON.parse(JSON.stringify(data.value)) as AppData }
+// 计数立即显示，短时间连续复制共用一次写入。首击固定截止时间，连续操作也会定期落盘。
+const copyRevision = ref(0)
+let countTimer: number | undefined
 function enqueueSave() {
-  const snapshot = dataCopy()
-  writeQueue = writeQueue.then(() => save(snapshot)).then(() => { saveError.value = '' }, error => { saveError.value = String(error) })
+  clearTimeout(countTimer)
+  countTimer = undefined
+  // 排到队首才取各行的不可变快照，慢写入期间不堆积整库副本。
+  const source = data.value
+  writeQueue = writeQueue.then(() => save(source)).then(() => { saveError.value = '' }, error => { saveError.value = String(error) })
   return writeQueue
 }
-watch(data, () => {
-  if (ready.value && !busySettings.value) void enqueueSave()
+function flushCounts() {
+  if (countTimer !== undefined) void enqueueSave()
+}
+watch([data, copyRevision], ([, copies], [, previous]) => {
+  if (!ready.value || busySettings.value) return
+  if (copies !== previous && workspaceVisible.value && !quitting && !saveError.value) {
+    countTimer ??= window.setTimeout(flushCounts, 750)
+  } else void enqueueSave()
 }, { deep: true })
+watch(workspaceVisible, visible => { if (!visible) flushCounts() })
 
 /** 立即弹一条测试通知，确认系统通知通道可用。 */
 async function testNotification() {
@@ -103,6 +115,7 @@ async function testNotification() {
 }
 
 async function flush() {
+  flushCounts()
   await writeQueue
   if (ready.value && saveError.value) await enqueueSave()
   await readingPanel.value?.save()
@@ -195,14 +208,15 @@ async function refreshExternal() {
   }
   refreshing = true
   try {
+    flushCounts()
     const pending = writeQueue
     await pending
-    if (pending !== writeQueue || !canRefresh.value || editing() || quitting) return
+    if (pending !== writeQueue || countTimer !== undefined || !canRefresh.value || editing() || quitting) return
     refreshPending = false
     lastCheck = Date.now()
     const raw = await readLatest()
     if (!raw) return
-    if (pending !== writeQueue || !canRefresh.value || editing() || quitting) {
+    if (pending !== writeQueue || countTimer !== undefined || !canRefresh.value || editing() || quitting) {
       refreshPending = true
       return
     }
@@ -250,6 +264,7 @@ function flushWhenHidden() {
   if (document.hidden) void flush()
 }
 onBeforeUnmount(() => {
+  flushCounts()
   editorObserver?.disconnect()
   stopUpdates?.()
   quitListener?.()
@@ -375,7 +390,10 @@ function saveGroups(kind: CopyPanelKind, next: LibraryGroups) {
 async function performCopy(text: string, item?: Item, color?: string) {
   try { await clipboardWrite(text, color) }
   catch { showToast('剪贴板暂不可用，请再试一次'); return false }
-  if (item && 'useCount' in item) item.useCount++
+  if (item && 'useCount' in item) {
+    item.useCount++
+    if (desktopMode) copyRevision.value++
+  }
   const key = item?.id ?? text
   copied.value.add(key)
   window.clearTimeout(copyTimers.get(key))

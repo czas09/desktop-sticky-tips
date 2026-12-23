@@ -25,6 +25,9 @@ const back = ref<HTMLButtonElement>()
 async function returnToGraph() {
   const id = view.value === 'detail' ? selected.value?.id : undefined
   view.value='graph'
+  // 返回后只靠提交 ID 恢复焦点，释放可能较大的文件清单。
+  summary.value = undefined
+  selected.value = undefined
   error.value=''
   if (!repo.value) void refresh()
   await nextTick()
@@ -115,6 +118,7 @@ function refresh(path = current.value, limit = count, worktree = isTree(path)) {
       query.value = ''
       offset.value = 0
       selected.value = undefined
+      summary.value = undefined
       view.value = 'graph'
     } else if (view.value === 'detail' && selected.value) {
       const revision = selected.value.id
