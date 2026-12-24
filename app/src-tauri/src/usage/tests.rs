@@ -131,7 +131,7 @@ fn fork_prefix_only() {
     );
     let r = Report::build([&a, &b].into_iter(), Status::default());
     assert_eq!(r.sessions[&b.session].len(), 1);
-    assert_eq!(r.sessions[&b.session][0].call.counts[0], 2);
+    assert_eq!(r.sessions[&b.session][0].counts[0], 2);
 }
 fn setup(root: &Path) -> (Index, Roots) {
     let roots = Roots {
@@ -172,8 +172,8 @@ fn wal_channels_and_cli() {
     assert_eq!(report.sessions.len(), 2);
     for list in report.sessions.values() {
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].call.counts, [5, 4, 3, 2]);
-        assert_eq!(list[0].call.model, "gemini-4-neon");
+        assert_eq!(list[0].counts, [5, 4, 3, 2]);
+        assert_eq!(list[0].model.as_ref(), "gemini-4-neon");
     }
     c.execute_batch("INSERT INTO steps VALUES(3,x'0a0208034a0410011802');")
         .unwrap();
@@ -194,13 +194,12 @@ fn wal_channels_and_cli() {
             .flatten()
             .find(|v| v.channel == Channel::Cli)
             .unwrap()
-            .call
     };
     let call = get(scan(&mut i, &r, false));
     assert_eq!(call.counts, [6, 20, 0, 2]);
-    assert_eq!(call.model, "未识别的模型");
+    assert_eq!(call.model.as_ref(), "未识别的模型");
     let _db = db(&r.gemini.join("antigravity-cli/conversations/a.db"));
-    assert_eq!(get(scan(&mut i, &r, false)).model, "gemini-4-neon");
+    assert_eq!(get(scan(&mut i, &r, false)).model.as_ref(), "gemini-4-neon");
 }
 #[test]
 fn restart_rewrite_archive_and_redaction() {
@@ -312,6 +311,34 @@ fn benchmark() {
     let start = Instant::now();
     assert_eq!(scan(&mut i, &r, false).status.total, 1);
     println!("changed {:?}", start.elapsed());
+}
+
+#[test]
+fn published_calls_share_strings_and_keep_tie_order() {
+    let batch = Batch {
+        session: "s".into(),
+        calls: ["b", "a"]
+            .map(|key| Call {
+                key: key.into(),
+                at: 1,
+                model: "gemini-4-neon".into(),
+                basis: "计数".into(),
+                counts: [if key == "a" { 1 } else { 2 }, 0, 0, 0],
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    };
+    let report = Report::build([&batch].into_iter(), Status::default());
+    let rows = &report.sessions["s"];
+    assert_eq!(rows[0].counts[0], 1);
+    assert!(Arc::ptr_eq(&rows[0].model, &rows[1].model));
+    assert!(Arc::ptr_eq(&rows[0].basis, &rows[1].basis));
+    assert_eq!(rows[0].quote().cost, rows[0].cost);
+    let before = std::mem::size_of::<(Channel, Call, price::Quote)>();
+    let after = std::mem::size_of::<report::Item>();
+    println!("published item bytes: {before} -> {after}");
+    assert!(after < before / 2);
 }
 
 #[test]
@@ -623,9 +650,9 @@ fn large_generator_preserves_late_model_and_bad_record_detection() {
     assert_eq!(report.status.invalid, 0);
     let items = report.sessions.values().next().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].call.model, "gemini-4-neon");
-    assert_eq!(items[0].quote.priced_as, Some("gemini-4-neon"));
-    assert_eq!(items[0].quote.cost, Some(5 * 3000 + 4 * 150 + 2 * 15000));
+    assert_eq!(items[0].model.as_ref(), "gemini-4-neon");
+    assert_eq!(items[0].quote().priced_as, Some("gemini-4-neon"));
+    assert_eq!(items[0].cost, Some(5 * 3000 + 4 * 150 + 2 * 15000));
     let mut cli = Batch {
         channel: Channel::Cli,
         ..Default::default()
@@ -652,7 +679,7 @@ fn large_generator_preserves_late_model_and_bad_record_detection() {
     let report = scan(&mut index, &roots, false);
     assert_eq!(report.status.invalid, 1);
     assert_eq!(
-        report.sessions.values().next().unwrap()[0].call.model,
+        report.sessions.values().next().unwrap()[0].model.as_ref(),
         "未识别的模型"
     );
 }

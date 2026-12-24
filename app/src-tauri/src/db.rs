@@ -119,19 +119,25 @@ pub fn seq(c: &Connection) -> Result<i64> {
     Ok(c.query_row("SELECT seq FROM store_meta", [], |r| r.get(0))?)
 }
 pub fn read(c: &Connection) -> Result<V> {
+    read_records(c, None)
+}
+fn read_records(c: &Connection, mut versions: Option<&mut V>) -> Result<V> {
     let mut data = json!({"version":1});
     for key in LISTS {
         data[key] = json!([])
     }
-    let mut q = c.prepare("SELECT kind,body FROM records ORDER BY kind,pos,rowid")?;
+    let mut q = c.prepare("SELECT kind,body,id,revision FROM records ORDER BY kind,pos,rowid")?;
     let mut rows = q.query([])?;
     while let Some(row) = rows.next()? {
-        let k: String = row.get(0)?;
-        let item = serde_json::from_str::<V>(&row.get::<_, String>(1)?)?;
-        if LISTS.contains(&k.as_str()) {
-            data[&k].as_array_mut().unwrap().push(item)
+        let k = row.get_ref(0)?.as_str()?;
+        let item = serde_json::from_str::<V>(row.get_ref(1)?.as_str()?)?;
+        if let Some(map) = versions.as_deref_mut() {
+            map[k][row.get_ref(2)?.as_str()?] = json!(row.get::<_, i64>(3)?);
+        }
+        if LISTS.contains(&k) {
+            data[k].as_array_mut().unwrap().push(item)
         } else {
-            data[&k] = item
+            data[k] = item
         }
     }
     if data["settings"].is_null() {
@@ -343,7 +349,8 @@ impl Db {
     }
 
     pub fn snapshot(&self) -> Result<V> {
-        let mut data = read(&self.sql)?;
+        let mut versions = json!({});
+        let mut data = read_records(&self.sql, Some(&mut versions))?;
         let missing_symbols: bool =
             self.sql
                 .query_row("SELECT missing_symbols FROM migration_log", [], |r| {
@@ -374,16 +381,11 @@ impl Db {
                 return Err("窗口主题无效".into());
             }
         }
-        let mut versions = json!({});
-        let mut q = self.sql.prepare("SELECT kind,id,revision FROM records")?;
-        let mut rows = q.query([])?;
-        while let Some(row) = rows.next()? {
-            versions[row.get::<_, String>(0)?][row.get::<_, String>(1)?] =
-                json!(row.get::<_, i64>(2)?)
-        }
-        Ok(
-            json!({"data":data,"resumeReading":crate::reading::should_resume(&self.sql)?,"versions":versions,"dataDir":self.dir,"uid":self.uid,"seq":seq(&self.sql)?}),
-        )
+        let mut snapshot = json!({"resumeReading":crate::reading::should_resume(&self.sql)?,
+            "dataDir":self.dir,"uid":self.uid,"seq":seq(&self.sql)?});
+        snapshot["data"] = data;
+        snapshot["versions"] = versions;
+        Ok(snapshot)
     }
 }
 pub fn run<T>(app: &AppHandle, f: impl FnOnce(&Db) -> Result<T>) -> std::result::Result<T, String> {
@@ -394,12 +396,18 @@ pub fn run<T>(app: &AppHandle, f: impl FnOnce(&Db) -> Result<T>) -> std::result:
         .and_then(|db| f(&db))
         .map_err(|e| e.to_string())
 }
-pub fn refresh(app: &AppHandle, db: &Db) -> Result<()> {
-    let data = read(&db.sql)?;
-    if !data.is_null() {
-        let items = serde_json::from_value(data["reminders"].clone())?;
-        crate::reminder::sync_reminders(app.state(), items)?;
+fn read_reminders(sql: &Connection) -> Result<Vec<crate::reminder::Reminder>> {
+    let mut query =
+        sql.prepare("SELECT body FROM records WHERE kind='reminders' ORDER BY pos,rowid")?;
+    let mut rows = query.query([])?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next()? {
+        items.push(serde_json::from_str(row.get_ref(0)?.as_str()?)?);
     }
+    Ok(items)
+}
+fn refresh(app: &AppHandle, db: &Db) -> Result<()> {
+    crate::reminder::sync_reminders(app.state(), read_reminders(&db.sql)?)?;
     Ok(())
 }
 pub fn changed(app: &AppHandle, db: &Db) {
@@ -414,8 +422,12 @@ pub fn changed(app: &AppHandle, db: &Db) {
 #[tauri::command]
 pub fn load_data(app: AppHandle) -> std::result::Result<V, String> {
     run(&app, |db| {
-        refresh(&app, db)?;
-        db.snapshot()
+        let snapshot = db.snapshot()?;
+        if !snapshot["data"].is_null() {
+            let items = serde::Deserialize::deserialize(&snapshot["data"]["reminders"])?;
+            crate::reminder::sync_reminders(app.state(), items)?;
+        }
+        Ok(snapshot)
     })
 }
 fn activate_directory(app: &AppHandle, root: &Path, directory: &Path) -> Result<V> {
@@ -447,8 +459,10 @@ pub fn apply_changes(
             return Err("目录已变化".into());
         }
         let t = db.sql.unchecked_transaction()?;
+        let mut reminders_changed = false;
         for change in changes {
             let kind = change["kind"].as_str().ok_or("类型错误")?;
+            reminders_changed |= kind == "reminders";
             let key = change["key"].as_str().ok_or("键错误")?;
             let v = &change["value"];
             if !LISTS.contains(&kind) && kind != "settings" && kind != "git" {
@@ -488,8 +502,12 @@ pub fn apply_changes(
         }
         t.execute("UPDATE store_meta SET seq=seq+1", [])?;
         let n = seq(&t)?;
+        // 只在提醒变更时读取新计划，事务成功后再更新调度器。
+        let reminders = reminders_changed.then(|| read_reminders(&t)).transpose()?;
         t.commit()?;
-        refresh(&app, db)?;
+        if let Some(items) = reminders {
+            crate::reminder::sync_reminders(app.state(), items)?;
+        }
         Ok(json!(n))
     })
 }
@@ -693,7 +711,9 @@ mod tests {
             "tips_create",
             json!({"module":"reminder","requestId":"one","data":{"label":"test","time":"07:30"}}),
         )?;
-        let item = serde_json::from_value(read(&db.sql)?["reminders"][0].clone())?;
+        let item: crate::reminder::Reminder =
+            serde_json::from_value(read(&db.sql)?["reminders"][0].clone())?;
+        assert_eq!(read_reminders(&db.sql)?, vec![item.clone()]);
         let initial = seq(&db.sql)?;
         db.sql.execute_batch(
             "CREATE TRIGGER fail_write BEFORE UPDATE ON store_meta
@@ -704,6 +724,7 @@ mod tests {
         assert_eq!(seq(&db.sql)?, initial);
         db.sql.execute_batch("DROP TRIGGER fail_write")?;
         persist_firing(&db, &item, 101)?;
+        assert_eq!(read_reminders(&db.sql)?[0].last_fired_at, 101);
         assert!(persist_firing(&db, &item, 102).is_err());
         let current = serde_json::from_value(read(&db.sql)?["reminders"][0].clone())?;
         db.sql.execute(

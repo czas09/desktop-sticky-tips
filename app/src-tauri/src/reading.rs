@@ -50,7 +50,7 @@ fn read(db: &Db, uid: &str) -> Result<Value> {
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
             let key: String = row.get(0)?;
-            let value: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let value: Value = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
             if key.is_empty() {
                 view = value;
             } else {
@@ -59,7 +59,10 @@ fn read(db: &Db, uid: &str) -> Result<Value> {
             }
         }
     }
-    Ok(json!({"drafts":drafts,"view":view}))
+    let mut notebook = json!({});
+    notebook["drafts"] = Value::Array(drafts);
+    notebook["view"] = view;
+    Ok(notebook)
 }
 
 #[derive(Deserialize)]

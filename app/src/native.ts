@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { toRaw } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { readText, writeHtml, writeText } from '@tauri-apps/plugin-clipboard-manager'
@@ -29,7 +30,7 @@ function normalizeSnapshot({ dataDir, data }: StoredSnapshot): Snapshot {
 }
 
 type Raw = StoredSnapshot & { resumeReading?: boolean, uid: string, seq: number, versions: Record<string, Record<string, number>> }
-type Row = { kind: string, key: string, pos: number, value: unknown }
+type Row = { kind: string, key: string, pos: number, body: string }
 let uid = ''
 let sequence = 0
 let versions: Raw['versions'] = {}
@@ -38,8 +39,8 @@ function rows(data: StoredSnapshot['data']) {
   const result = new Map<string, Row>()
   if (data) for (const [kind, value] of Object.entries(data)) {
     if (kind === 'version' || value === undefined) continue
-    if (Array.isArray(value)) value.forEach((item, pos) => result.set(kind + ':' + item.id, { kind, key: item.id, pos, value: item }))
-    else result.set(kind, { kind, key: '', pos: 0, value })
+    if (Array.isArray(value)) value.forEach((item, pos) => result.set(kind + ':' + item.id, { kind, key: item.id, pos, body: JSON.stringify(item) }))
+    else result.set(kind, { kind, key: '', pos: 0, body: JSON.stringify(value) })
   }
   return result
 }
@@ -47,7 +48,7 @@ export function accept(raw: Raw) {
   uid = raw.uid
   sequence = raw.seq
   versions = raw.versions
-  baseline = rows(structuredClone(raw.data))
+  baseline = rows(raw.data)
   return { ...normalizeSnapshot(raw), resumeReading:raw.resumeReading }
 }
 export function readingStore(): ReadingStore {
@@ -82,14 +83,14 @@ export async function onChanges(fn: () => void, warn: () => void, visible: (show
 }
 export const save = async (data: AppData) => {
   if (!desktop) return localStorage.setItem(previewKey, JSON.stringify(data))
-  const next = rows(data)
+  const next = rows(toRaw(data))
   const changes = []
   for (const k of new Set([...baseline.keys(), ...next.keys()])) {
     const prev = baseline.get(k)
     const row = next.get(k)
-    if (JSON.stringify(prev) === JSON.stringify(row)) continue
+    if (prev?.pos === row?.pos && prev?.body === row?.body) continue
     const { kind, key, pos } = (row ?? prev)!
-    changes.push({ kind, key, pos, revision: versions[kind]?.[key] ?? 0, value: row?.value ?? null })
+    changes.push({ kind, key, pos, revision: versions[kind]?.[key] ?? 0, value: row ? JSON.parse(row.body) : null })
   }
   if (!changes.length) return
   const n = await invoke<number>('apply_changes', { uid, changes })
@@ -159,7 +160,7 @@ export async function launchProject(project: LaunchProject): Promise<LaunchOutco
   if (!desktop) throw new Error('一键启动仅在桌面版中可用')
   const { id } = project
   const revision = versions.launchProjects?.[id]
-  if (!revision || JSON.stringify(baseline.get('launchProjects:' + id)?.value) !== JSON.stringify(project)) {
+  if (!revision || baseline.get('launchProjects:' + id)?.body !== JSON.stringify(project)) {
     throw new Error('项目尚未保存，请在保存完成后重试')
   }
   return invoke('launch_project', { uid, id, revision })

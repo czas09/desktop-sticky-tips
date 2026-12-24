@@ -192,7 +192,9 @@ def smoke(page):
     page.get_by_role('tab', name='提醒').click()
     reminder = page.get_by_role('region', name='每日提醒')
     expect(reminder.locator('.alarm-time').first).to_be_visible()
-    expect(reminder.get_by_text('晨间拉伸与喝水')).to_be_visible()
+    # 「下次提醒」摘要可能同时显示同名文案，验收列表里的实际卡片。
+    cards = reminder.locator('.alarm-card')
+    expect(cards.get_by_text('晨间拉伸与喝水')).to_be_visible()
     # 默认含一条月度提醒，共四条
     expect(reminder.locator('.alarm-card')).to_have_count(4)
     # 新建一条提醒
@@ -204,7 +206,7 @@ def smoke(page):
     page.get_by_role('button', name='周六').click()
     page.get_by_role('button', name='周日').click()
     page.get_by_role('button', name='保存', exact=True).click()
-    expect(reminder.get_by_text('验收提醒')).to_be_visible()
+    expect(cards.get_by_text('验收提醒')).to_be_visible()
     expect(reminder.locator('.alarm-card')).to_have_count(5)
     # 关闭开关后卡片进入停用态
     toggle = reminder.get_by_role('checkbox', name='开关提醒 验收提醒')
@@ -218,9 +220,9 @@ def smoke(page):
     expect(reminder.locator('.alarm-card')).to_have_count(5)
     # 删除并撤销
     reminder.get_by_role('button', name='删除 验收提醒').click()
-    expect(reminder.get_by_text('验收提醒')).to_have_count(0)
+    expect(cards.get_by_text('验收提醒')).to_have_count(0)
     page.get_by_role('button', name='撤销').click()
-    expect(reminder.get_by_text('验收提醒')).to_be_visible()
+    expect(cards.get_by_text('验收提醒')).to_be_visible()
     # 提醒页签不提供搜索
     expect(page.get_by_role('button', name='搜索')).to_be_disabled()
     assert not errors, errors

@@ -50,6 +50,56 @@ window.__TAURI_INTERNALS__ = {
 """
 
 
+def count_writes(page):
+    page.clock.install()
+    page.add_init_script(MOCK + r"""
+    const invoke = window.__TAURI_INTERNALS__.invoke
+    window.saved = []
+    window.promptRow = {id:'p', title:'示例', content:'文本', useCount:0, category:'测试', order:0}
+    window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
+      if (cmd==='load_data') {
+        const snapshot = await invoke(cmd,args)
+        snapshot.data.prompts = [structuredClone(promptRow)]
+        snapshot.versions.prompts = {p:1+saved.length}
+        return snapshot
+      }
+      if (cmd==='apply_changes') {
+        for (const row of args.changes) if (row.kind==='prompts') {
+          if (row.revision!==1+saved.length) throw '版本冲突'
+          saved.push(row.value.useCount)
+          window.promptRow = row.value
+        }
+      }
+      if (cmd==='exit_app') window.exited = true
+      return invoke(cmd,args)
+    }
+    """)
+    page.goto(os.getenv("STICKY_TIPS_TEST_URL", "http://127.0.0.1:1420/"))
+    page.set_default_timeout(4000)
+    page.locator("#tab-prompt").click()
+    button = page.get_by_role("button", name="复制 示例", exact=True)
+    for _ in range(10):
+        button.evaluate("e=>e.click()")
+        page.clock.run_for(30)
+    expect(page.locator(".usage")).to_have_text("已用 10 次")
+    assert page.evaluate("saved") == []
+    page.clock.run_for(750)
+    assert page.evaluate("saved") == [10]
+    button.click()
+    page.evaluate("send('workspace-visible',false)")
+    page.wait_for_function("saved.at(-1)===11")
+    page.evaluate("send('workspace-visible',true);window.hold=true;changed()")
+    page.wait_for_function("!!window.finishRead")
+    button.click()
+    page.evaluate("finishRead()")
+    page.wait_for_function("saved.at(-1)===12")
+    expect(page.locator(".usage")).to_have_text("已用 12 次")
+    button.click()
+    page.evaluate("send('save-before-quit')")
+    page.wait_for_function("!!window.exited")
+    assert page.evaluate("saved") == [10,11,12,13]
+
+
 def smoke(page):
     page.clock.install()
     page.add_init_script(MOCK)
@@ -120,6 +170,10 @@ if __name__ == "__main__":
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         smoke(page)
+        counts = browser.new_page(viewport={"width":380, "height":800})
+        counts.on("pageerror", lambda error: errors.append(str(error)))
+        count_writes(counts)
         assert not errors, errors
+        print("PASS: copy count batching, hide, concurrent refresh and exit")
         print("PASS: lazy tabs, hidden/compact, reminder clock, Git sync, fallback, concurrent updates, drafts")
         browser.close()
