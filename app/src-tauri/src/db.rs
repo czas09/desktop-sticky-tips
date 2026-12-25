@@ -396,6 +396,45 @@ pub fn run<T>(app: &AppHandle, f: impl FnOnce(&Db) -> Result<T>) -> std::result:
         .and_then(|db| f(&db))
         .map_err(|e| e.to_string())
 }
+fn todo_to_reminder(v: &V) -> Option<crate::reminder::Reminder> {
+    let alarm = v.get("alarm")?;
+    if !alarm["enabled"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    if v["completed"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    let time = alarm["time"].as_str()?.trim().to_owned();
+    if time.is_empty() {
+        return None;
+    }
+    let id = v["id"].as_str()?.to_owned();
+    let label = v["title"].as_str().unwrap_or_default().to_owned();
+    let todo_rule: Option<crate::schedule::TodoRepeatRule> = v
+        .get("repeat")
+        .and_then(|r| serde_json::from_value(r.clone()).ok());
+    let repeat_kind = match todo_rule.as_ref().map(|r| r.freq.as_str()) {
+        Some("none") | None => "once".to_owned(),
+        Some("monthly") => "monthly".to_owned(),
+        Some(_) => "daily".to_owned(),
+    };
+    let date = v["onceDate"].as_str().unwrap_or_default().to_owned();
+    Some(crate::reminder::Reminder {
+        id,
+        label,
+        time,
+        days: Vec::new(),
+        month_days: Vec::new(),
+        month_end: false,
+        repeat: repeat_kind,
+        date,
+        enabled: true,
+        last_fired_at: v["lastFiredAt"].as_i64().unwrap_or(0),
+        updated_at: v["updatedAt"].as_i64().unwrap_or(0),
+        todo_rule,
+        is_todo: true,
+    })
+}
 fn read_reminders(sql: &Connection) -> Result<Vec<crate::reminder::Reminder>> {
     let mut query =
         sql.prepare("SELECT body FROM records WHERE kind='reminders' ORDER BY pos,rowid")?;
@@ -403,6 +442,16 @@ fn read_reminders(sql: &Connection) -> Result<Vec<crate::reminder::Reminder>> {
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
         items.push(serde_json::from_str(row.get_ref(0)?.as_str()?)?);
+    }
+    let mut todo_query =
+        sql.prepare("SELECT body FROM records WHERE kind='todos' ORDER BY pos,rowid")?;
+    let mut todo_rows = todo_query.query([])?;
+    while let Some(row) = todo_rows.next()? {
+        if let Ok(v) = serde_json::from_str::<V>(row.get_ref(0)?.as_str()?) {
+            if let Some(rem) = todo_to_reminder(&v) {
+                items.push(rem);
+            }
+        }
     }
     Ok(items)
 }
@@ -424,7 +473,15 @@ pub fn load_data(app: AppHandle) -> std::result::Result<V, String> {
     run(&app, |db| {
         let snapshot = db.snapshot()?;
         if !snapshot["data"].is_null() {
-            let items = serde::Deserialize::deserialize(&snapshot["data"]["reminders"])?;
+            let mut items: Vec<crate::reminder::Reminder> =
+                serde::Deserialize::deserialize(&snapshot["data"]["reminders"])?;
+            if let Some(todos) = snapshot["data"]["todos"].as_array() {
+                for todo in todos {
+                    if let Some(rem) = todo_to_reminder(todo) {
+                        items.push(rem);
+                    }
+                }
+            }
             crate::reminder::sync_reminders(app.state(), items)?;
         }
         Ok(snapshot)
@@ -462,7 +519,7 @@ pub fn apply_changes(
         let mut reminders_changed = false;
         for change in changes {
             let kind = change["kind"].as_str().ok_or("类型错误")?;
-            reminders_changed |= kind == "reminders";
+            reminders_changed |= kind == "reminders" || kind == "todos";
             let key = change["key"].as_str().ok_or("键错误")?;
             let v = &change["value"];
             if !LISTS.contains(&kind) && kind != "settings" && kind != "git" {
@@ -514,20 +571,37 @@ pub fn apply_changes(
 
 fn persist_firing(db: &Db, item: &crate::reminder::Reminder, fired_at: i64) -> Result<()> {
     let t = db.sql.unchecked_transaction()?;
-    // 轮询与写入之间可能发生改期、停用或其他更新。核对完整计划和上次触发时间。
-    let body: String = t.query_row(
-        "SELECT body FROM records WHERE kind='reminders' AND id=?",
-        [&item.id],
-        |row| row.get(0),
-    )?;
-    if serde_json::from_str::<crate::reminder::Reminder>(&body)? != *item {
-        return Err("提醒已变化".into());
+    if item.is_todo {
+        let body: String = t.query_row(
+            "SELECT body FROM records WHERE kind='todos' AND id=?",
+            [&item.id],
+            |row| row.get(0),
+        )?;
+        let value: V = serde_json::from_str(&body)?;
+        if todo_to_reminder(&value).as_ref() != Some(item) {
+            return Err("待办提醒已变化".into());
+        }
+        t.execute(
+            "UPDATE records SET body=json_set(body,'$.lastFiredAt',?),revision=revision+1
+             WHERE kind='todos' AND id=?",
+            params![fired_at, item.id],
+        )?;
+    } else {
+        // 轮询与写入之间可能发生改期、停用或其他更新。核对完整计划和上次触发时间。
+        let body: String = t.query_row(
+            "SELECT body FROM records WHERE kind='reminders' AND id=?",
+            [&item.id],
+            |row| row.get(0),
+        )?;
+        if serde_json::from_str::<crate::reminder::Reminder>(&body)? != *item {
+            return Err("提醒已变化".into());
+        }
+        t.execute(
+            "UPDATE records SET body=json_set(body,'$.lastFiredAt',?),revision=revision+1
+             WHERE kind='reminders' AND id=?",
+            params![fired_at, item.id],
+        )?;
     }
-    t.execute(
-        "UPDATE records SET body=json_set(body,'$.lastFiredAt',?),revision=revision+1
-         WHERE kind='reminders' AND id=?",
-        params![fired_at, item.id],
-    )?;
     t.execute("UPDATE store_meta SET seq=seq+1", [])?;
     t.commit()?;
     Ok(())

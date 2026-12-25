@@ -15,7 +15,7 @@ import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
 import ReadingPanel from './ReadingPanel.vue'
 import { readingStore, browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
-import { copyPanelNames, libraryGroups, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
+import { copyPanelNames, libraryGroups, migrateLegacyReminders, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean, editedUrl?: boolean, editedTitle?: boolean }
@@ -170,6 +170,7 @@ async function initialize() {
     const snapshot = await load()
     data.value = snapshot.data ?? initialData(snapshot.dataDir)
     data.value.settings.dataDir = snapshot.dataDir
+    migrateLegacyReminders(data.value)
     openInitialPanel(snapshot.resumeReading)
     await applyStoredSettings(data.value.settings)
     ready.value = true
@@ -223,6 +224,7 @@ async function refreshExternal() {
     const latest = accept(raw)
     if (latest.data) {
       latest.data.settings.dataDir = latest.dataDir
+      migrateLegacyReminders(latest.data)
       data.value = latest.data
       await nextTick()
     }
@@ -357,8 +359,9 @@ function undoToast() {
   callback?.()
 }
 function clearCompleted() {
-  const completed = data.value.todos.filter(item => item.completed)
-  data.value.todos = data.value.todos.filter(item => !item.completed)
+  const isOneOffDone = (item: AppData['todos'][number]) => item.completed && (!item.repeat || item.repeat.freq === 'none')
+  const completed = data.value.todos.filter(isOneOffDone)
+  data.value.todos = data.value.todos.filter(item => !isOneOffDone(item))
   showToast(`已清空 ${completed.length} 项已完成待办`, () => data.value.todos.push(...completed))
 }
 function removeFrom<T extends Item>(items: T[], item: T) {
@@ -694,7 +697,7 @@ async function toggleCompact() {
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
       </div>
       <div v-if="ready" class="workspace" :key="data.settings.dataDir">
-        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
+        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @notify="showToast" @clear="clearCompleted" @test-notification="testNotification" />
         <CopyPanel v-for="{ kind, groups } in visitedLibraries" :key="kind" v-show="active===kind" :kind="kind"
           :ref="el => el ? copyPanels.set(kind,el as InstanceType<typeof CopyPanel>) : copyPanels.delete(kind)"
           :items="itemsFor(kind)" :copied="copied" :groups="groups.value" @groups="saveGroups(kind,$event)"

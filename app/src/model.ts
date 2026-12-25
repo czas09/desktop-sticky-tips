@@ -1,11 +1,12 @@
 import { extendSymbols, defaultSymbolGroups, type SymbolGroup } from './symbols'
+import { defaultRepeatRule, type TodoAlarm, type TodoRepeatRule } from './schedule'
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
 export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
 export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage' | 'reading'
 export const tabShortcut = (index: number) => index >= 0 && index < 9 ? `Alt+${index + 1}` : undefined
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
-export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'reminder', title: '提醒' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }, { id: 'usage', title: '用量' }, { id: 'reading', title: '阅读草稿' }]
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }, { id: 'usage', title: '用量' }, { id: 'reading', title: '阅读草稿' }]
 export interface TabSetting { id: Panel, visible: boolean }
 export function tabSettings(saved?: TabSetting[]): TabSetting[] {
   const remaining = new Set(allPanels.map(panel => panel.id))
@@ -20,6 +21,7 @@ export type Theme = 'system' | 'light' | 'dark'
 export interface TodoItem {
   id: string
   title: string
+  note?: string
   completed: boolean
   color: PriorityColor
   tags: string[]
@@ -27,6 +29,57 @@ export interface TodoItem {
   order: number
   createdAt: number
   updatedAt: number
+  repeat?: TodoRepeatRule
+  alarm?: TodoAlarm
+  onceDate?: string
+  /** 重复任务打卡后记录下次自动激活日期（YYYY-MM-DD），到达该日 00:00 后自动复位为未完成 */
+  waitingNextAt?: string | null
+  lastFiredAt?: number
+  /** 由旧版「提醒」Tab 自动迁移时的原记录 ID（用于去重） */
+  migratedFrom?: string
+}
+
+/** 将旧版独立 `reminders` 无损迁入 `todos`（幂等去重，不删除原表以免旧版本读取失败）。 */
+export function migrateLegacyReminders(data: AppData): number {
+  const existing = new Set(data.todos.map(item => item.migratedFrom).filter(Boolean))
+  let added = 0
+  const now = Date.now()
+  let nextOrder = orderAfter(data.todos)
+  for (const rem of data.reminders ?? []) {
+    if (!rem?.id || existing.has(rem.id)) continue
+    const rule = defaultRepeatRule()
+    if (rem.repeat === 'once') {
+      rule.freq = 'none'
+    } else if (rem.repeat === 'monthly') {
+      rule.freq = 'monthly'
+      rule.monthDays = [...(rem.monthDays ?? [])]
+      rule.monthEnd = Boolean(rem.monthEnd)
+      rule.shortMonth = 'skip'
+    } else {
+      rule.freq = 'weekly'
+      rule.weekDays = rem.days?.length ? [...rem.days] : [1, 2, 3, 4, 5, 6, 7]
+    }
+    data.todos.push({
+      id: `rem-${rem.id}`,
+      title: rem.label || '未命名提醒',
+      note: '',
+      completed: false,
+      color: null,
+      tags: ['提醒'],
+      pinned: false,
+      order: nextOrder++,
+      createdAt: rem.updatedAt || now,
+      updatedAt: now,
+      repeat: rule,
+      alarm: { enabled: Boolean(rem.enabled), time: rem.time || '09:00' },
+      onceDate: rem.repeat === 'once' ? (rem.date || todayDate()) : undefined,
+      lastFiredAt: rem.lastFiredAt || 0,
+      migratedFrom: rem.id,
+    })
+    existing.add(rem.id)
+    added++
+  }
+  return added
 }
 export interface SnippetItem {
   id: string
