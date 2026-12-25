@@ -697,7 +697,7 @@ async function toggleCompact() {
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
       </div>
       <div v-if="ready" class="workspace" :key="data.settings.dataDir">
-        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @notify="showToast" @clear="clearCompleted" @test-notification="testNotification" />
+        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @notify="showToast" @clear="clearCompleted" />
         <CopyPanel v-for="{ kind, groups } in visitedLibraries" :key="kind" v-show="active===kind" :kind="kind"
           :ref="el => el ? copyPanels.set(kind,el as InstanceType<typeof CopyPanel>) : copyPanels.delete(kind)"
           :items="itemsFor(kind)" :copied="copied" :groups="groups.value" @groups="saveGroups(kind,$event)"

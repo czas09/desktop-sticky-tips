@@ -32,7 +32,6 @@ const emit = defineEmits<{
   clear: []
   undo: [message: string, callback: () => void]
   notify: [message: string]
-  'test-notification': []
 }>()
 
 const draft = ref('')
@@ -43,7 +42,6 @@ const sort = ref<SortMode>('manual')
 const waitingOpen = ref(true)
 const completedOpen = ref(true)
 const expandedNotes = ref(new Set<string>())
-const highlightId = ref('')
 const clock = ref(new Date())
 
 const showSearch = ref(false)
@@ -95,15 +93,6 @@ const done = computed(() => props.items.filter(item => item.completed).length)
 const tags = computed(() => unique(props.items.flatMap(item => item.tags)))
 const options = computed(() => unique([...tags.value, ...presetTags.value]).filter(name => name.toLowerCase().includes(tagQuery.value.toLowerCase())))
 const priority: Record<string, number> = { red: 0, amber: 1, blue: 2, green: 3, purple: 4 }
-
-const upcomingAlarm = computed(() => {
-  let best: { item: TodoItem, at: number, text: string } | null = null
-  for (const item of props.items) {
-    const next = nextAlarmOccurrence(item, clock.value)
-    if (next && (!best || next.at < best.at)) best = { item, at: next.at, text: next.text }
-  }
-  return best
-})
 
 const matching = computed(() => props.items.filter(item => {
   if (quickFilter.value === 'reminder' && !item.alarm?.enabled) return false
@@ -244,17 +233,6 @@ function finishEdit(item: TodoItem, commit: boolean) {
   editing.value = ''
 }
 
-function locateItem(item: TodoItem) {
-  quickFilter.value = 'all'
-  tag.value = ''
-  search.value = ''
-  highlightId.value = item.id
-  void nextTick(() => {
-    document.querySelector(`[data-todo-id="${item.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  })
-  window.setTimeout(() => { if (highlightId.value === item.id) highlightId.value = '' }, 1600)
-}
-
 /* ===== 居中编辑框（备注 + 周期规则 + 节假日/调休/农历 + 可选系统提醒） ===== */
 const freqOptions: { value: RepeatFreq, label: string }[] = [
   { value: 'none', label: '不重复' },
@@ -385,28 +363,9 @@ defineExpose({ focusSearch })
 <template>
   <section class="pane tasks" aria-label="待办事项">
     <div class="widget-toolbar">
-      <div class="paper progress todo-summary-paper">
-        <div class="todo-summary-top">
-          <div><b>清单进度</b><strong>{{ done }} / {{ items.length }}</strong></div>
-          <div class="ring" :style="{ '--task-ratio': done / (items.length || 1) }"><Check :size="23" /></div>
-        </div>
-        <div class="todo-next-reminder">
-          <button
-            type="button"
-            class="next-rem-btn"
-            :disabled="!upcomingAlarm"
-            :title="upcomingAlarm ? '点击定位对应待办' : '当前暂无待触发提醒'"
-            @click="upcomingAlarm && locateItem(upcomingAlarm.item)"
-          >
-            <Bell :size="13" />
-            <span v-if="upcomingAlarm" class="next-rem-label">下次 · {{ upcomingAlarm.item.title }}</span>
-            <span v-else class="next-rem-label">暂无待触发的系统提醒</span>
-            <strong v-if="upcomingAlarm">{{ upcomingAlarm.text }}</strong>
-          </button>
-          <button class="icon-btn test-rem-btn" type="button" title="发送测试通知" aria-label="发送测试通知" @click="emit('test-notification')">
-            <Bell :size="13" />
-          </button>
-        </div>
+      <div class="paper progress">
+        <div><b>清单进度</b><strong>{{ done }} / {{ items.length }}</strong></div>
+        <div class="ring" :style="{ '--task-ratio': done / (items.length || 1) }"><Check :size="23" /></div>
       </div>
 
       <form class="input-row" @submit.prevent="add">
@@ -451,7 +410,7 @@ defineExpose({ focusSearch })
           :data-todo-id="item.id"
           class="todo-card sortable-item"
           :data-pin="String(item.pinned)"
-          :class="{ 'is-completed': item.completed, 'is-highlighted': highlightId === item.id }"
+          :class="{ 'is-completed': item.completed }"
           :data-color="item.color"
           @contextmenu.prevent="picker = item; tagQuery = ''"
         >
@@ -754,36 +713,6 @@ defineExpose({ focusSearch })
 </template>
 
 <style scoped>
-.todo-summary-paper { flex-direction: column; align-items: stretch; gap: 6px; }
-.todo-summary-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.todo-next-reminder {
-  border-top: 1px dashed var(--border-subtle);
-  padding-top: 5px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.next-rem-btn {
-  flex: 1;
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: transparent;
-  color: var(--sub);
-  font-size: 12px;
-  padding: 2px 0;
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-}
-.next-rem-btn:disabled { cursor: default; opacity: 0.78; }
-.next-rem-btn:not(:disabled):hover { color: var(--ink); }
-.next-rem-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.next-rem-btn strong { color: var(--accent-primary); font-variant-numeric: tabular-nums; flex-shrink: 0; }
-.test-rem-btn { width: 24px; height: 24px; flex-shrink: 0; }
 .quick-rule-btn { flex-shrink: 0; padding: 0 9px; font-size: 12px; }
 
 .tag-chip { padding-right: 3px; }
@@ -840,7 +769,6 @@ defineExpose({ focusSearch })
   resize: vertical;
   outline: none;
 }
-.todo-card.is-highlighted { outline: 2px solid var(--accent-primary); outline-offset: -1px; }
 .todo-card.is-waiting { opacity: 0.85; }
 .waiting-hint { font-size: 11px; color: var(--sub); }
 
