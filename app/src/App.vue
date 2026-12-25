@@ -510,8 +510,24 @@ function submitEditor() {
     const existing = data.value.bookmarks.find(item => item.id === form.id)
     const entry = { ...fields, url, notes: form.notes.trim(), iconColor: form.iconColor,
       iconText: existing?.title === title ? existing.iconText : Array.from(title).slice(0, 2).join('').toUpperCase(), faviconUrl: form.faviconUrl }
-    if (existing) Object.assign(existing, entry)
-    else data.value.bookmarks.push({ ...entry, id: crypto.randomUUID(), order: orderAfter(data.value.bookmarks) })
+    let saved: BookmarkItem
+    if (existing) {
+      if (existing.url !== url) delete existing.skipMetadata
+      Object.assign(existing, entry)
+      saved = existing
+    } else {
+      saved = { ...entry, id: crypto.randomUUID(), order: orderAfter(data.value.bookmarks) }
+      data.value.bookmarks.push(saved)
+    }
+    if (!saved.faviconUrl && desktopMode) {
+      iconAttempts.delete(saved.id)
+      const directory = data.value.settings.dataDir
+      void nextTick(() => writeQueue.then(() => {
+        if (saveError.value || data.value.settings.dataDir !== directory) return
+        const current = data.value.bookmarks.find(item => item.id === saved.id && item.url === saved.url)
+        if (current && !current.faviconUrl) void fetchIcon(current)
+      }))
+    }
   }
   if (!groups.names.includes(fields.category)) groups.names = [...groups.names, fields.category]
   groups.folded = groups.folded.filter(name => name !== fields.category)
