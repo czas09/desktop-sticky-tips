@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-21.1",
+  "version": "2026-12-25.1",
   "tier": "Standard",
   "unit": "milli-USD / 1M tokens",
   "sources": {
@@ -72,6 +72,10 @@
       "rates": [3000, 150, null, 15000]
     },
     "gemini-4-hydrogen": {
+      "vendor": "Google",
+      "rates": [1500, 75, null, 7500]
+    },
+    "gemini-4-helium": {
       "vendor": "Google",
       "rates": [1500, 75, null, 7500]
     },
@@ -166,6 +170,7 @@
     "deepseek-v4-flash-vision-exp": "deepseek-flash",
     "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen",
+    "gemini-helium": "gemini-4-helium",
     "gemini-4-carbon-medium": "gemini-4-carbon",
     "gemini-4-neon-medium": "gemini-4-neon",
     "gemini-3.8-flash-n": "gemini-3.8-flash",
