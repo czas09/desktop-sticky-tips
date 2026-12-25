@@ -311,6 +311,9 @@ impl Index {
             status,
         })
     }
+    pub fn has_data(&self) -> bool {
+        self.status.as_of > 0 || !self.files.is_empty()
+    }
     pub fn report(&self) -> Report {
         let mut entries: Vec<_> = self.files.values().collect();
         entries.sort_by_key(|e| (e.modified, e.rank, &e.data.session));

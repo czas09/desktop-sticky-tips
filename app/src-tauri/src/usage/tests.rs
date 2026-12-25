@@ -683,3 +683,34 @@ fn large_generator_preserves_late_model_and_bad_record_detection() {
         "未识别的模型"
     );
 }
+
+#[test]
+fn cached_report_restores_without_scanning_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("absent/index.sqlite3");
+    assert!(load_cached_report(&missing).unwrap().is_none());
+    assert!(!missing.exists());
+    assert!(!missing.parent().unwrap().exists());
+
+    let (mut index, roots) = setup(tmp.path());
+    let p = roots.codex.join("sessions/rollout-cached.jsonl");
+    fs::write(
+        &p,
+        meta("s1") + &turn("t1") + &response("r1", 2, 2, 2),
+    )
+    .unwrap();
+    let scanned = scan(&mut index, &roots, false);
+    assert!(scanned.status.as_of > 0);
+    assert_eq!(scanned.sessions.len(), 1);
+    drop(index);
+
+    // 删除源文件后，仅从缓存索引仍可恢复上次读取结果。
+    fs::remove_file(&p).unwrap();
+    let state = Usage::default();
+    state.ensure_cached(&tmp.path().join("index.sqlite3"));
+    let p = state.published.lock().unwrap();
+    assert!(p.loaded);
+    assert_eq!(p.revision, 1);
+    assert_eq!(p.report.status.as_of, scanned.status.as_of);
+    assert_eq!(p.report.sessions.len(), 1);
+}

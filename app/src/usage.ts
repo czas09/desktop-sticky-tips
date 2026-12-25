@@ -60,7 +60,26 @@ export function useUsage(props: { visible: boolean, preview?: Preview }, query: 
   let request = 0
   let loadedQuery: Query | undefined
   let timer: number | undefined
+  let restored = false
   const failure = () => snapshot.value ? '读取用量失败，已保留上次结果。' : '读取用量失败，请再次刷新。'
+
+  // 重启后仅恢复本机索引缓存，不自动扫描原始会话目录。
+  async function restore() {
+    if (restored || !desktopMode || props.preview || snapshot.value || refreshing.value) return
+    restored = true
+    const token = ++request
+    const q = query.value
+    try {
+      const page = await invoke<Snapshot>('usage_snapshot', { query: q })
+      if (token !== request || snapshot.value) return
+      if (page.status?.as_of || page.count) {
+        loadedQuery = q
+        snapshot.value = page
+      }
+    } catch {
+      // 缓存恢复失败时保持未读取状态，用户仍可手动刷新。
+    }
+  }
 
   // 分页和详情共用一次发布的版本，过期时从首页重新取到原来的页数。
   async function load(more = false, afterRefresh = false): Promise<void> {
@@ -133,7 +152,10 @@ export function useUsage(props: { visible: boolean, preview?: Preview }, query: 
       progress.value = ''
     }
   }
-  // 切页和窗口显隐均不触发请求。仅用户操作已加载的快照时查询内存。
+  // 切页和窗口显隐均不触发扫描。首次打开时仅读取已保存的本机索引缓存。
+  watch(() => props.visible, visible => {
+    if (visible) void restore()
+  }, { immediate: true })
   watch([query, () => props.preview], () => { void load() })
   watch(selected, id => {
     if (!id) detail.value = undefined
