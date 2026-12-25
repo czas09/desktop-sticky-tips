@@ -715,13 +715,22 @@ defineExpose({ focusSearch })
 <style scoped>
 .quick-rule-btn { flex-shrink: 0; padding: 0 9px; font-size: 12px; }
 
-.tag-chip { padding-right: 3px; }
+.tag-chip {
+  height: 20px;
+  padding: 0 3px 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
 .tag-chip button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  min-height: 18px;
+  min-width: 16px;
+  min-height: 16px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -734,12 +743,15 @@ defineExpose({ focusSearch })
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 1px 6px;
-  border-radius: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
   background: var(--soft);
   color: var(--sub);
   font-size: 11px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .todo-badge.is-alarm { color: var(--accent-primary); font-weight: 600; }
 .todo-badge.is-btn { border: 0; cursor: pointer; font-family: inherit; }

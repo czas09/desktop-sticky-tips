@@ -148,9 +148,10 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
 .tasks .todo-card.is-completed .todo-title { text-decoration:line-through; color:var(--sub) }
 .tasks .todo-pin[aria-pressed=true] { color:var(--accent-primary) }
 .tasks .todo-pin[aria-pressed=true] svg { fill:currentColor }
-.tasks .todo-hover-tools { width:0; overflow:hidden; gap:4px }
-.tasks .todo-card:is(:hover,:focus-within) .todo-hover-tools { width:78px; overflow:visible }
-.tasks .todo-tool-row { gap:3px }
+.tasks .todo-hover-tools { width:0; overflow:hidden; gap:4px; align-items:flex-end }
+.tasks .todo-card:is(:hover,:focus-within) .todo-hover-tools { width:104px; overflow:visible }
+.tasks .todo-tool-row { gap:2px; justify-content:flex-end }
+.tasks .todo-meta { align-items:center }
 .tasks .todo-checkbox { margin:0; width:18px; height:18px; border-color:var(--sub) }
 .tasks .todo-checkbox:checked { background:var(--fill); border-color:var(--fill) }
 .tasks .task-move { transition:transform .22s ease-out }
