@@ -3,15 +3,31 @@ import { defaultRepeatRule, type TodoAlarm, type TodoRepeatRule } from './schedu
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
 export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
-export type Panel = 'todo' | CopyPanelKind | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage' | 'reading'
+export type Panel = 'todo' | 'snippets' | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage' | 'reading'
 export const tabShortcut = (index: number) => index >= 0 && index < 9 ? `Alt+${index + 1}` : undefined
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
-export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'prompt', title: '提示词' }, { id: 'bookmark', title: '网址' }, { id: 'command', title: '常用指令' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'git', title: 'Git' }, { id: 'path', title: '路径' }, { id: 'usage', title: '用量' }, { id: 'reading', title: '阅读草稿' }]
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'snippets', title: '片段' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'git', title: 'Git' }, { id: 'usage', title: '用量' }, { id: 'reading', title: '阅读草稿' }]
 export interface TabSetting { id: Panel, visible: boolean }
+const legacySnippetIds = new Set<string>(['prompt', 'bookmark', 'command', 'path'])
 export function tabSettings(saved?: TabSetting[]): TabSetting[] {
   const remaining = new Set(allPanels.map(panel => panel.id))
-  const tabs = Array.isArray(saved) ? saved.filter(tab => remaining.delete(tab?.id))
-    .map(tab => ({ id: tab.id, visible: tab.visible !== false })) : []
+  const tabs: TabSetting[] = []
+  let legacyIndex = -1
+  let legacyVisible = false
+  if (Array.isArray(saved)) {
+    for (const tab of saved) {
+      if (legacySnippetIds.has(tab?.id)) {
+        if (legacyIndex < 0 && remaining.delete('snippets')) {
+          legacyIndex = tabs.length
+          tabs.push({ id: 'snippets', visible: tab.visible !== false })
+        }
+        if (tab.visible !== false) legacyVisible = true
+        continue
+      }
+      if (remaining.delete(tab?.id)) tabs.push({ id: tab.id, visible: tab.visible !== false })
+    }
+  }
+  if (legacyIndex >= 0 && legacyVisible) tabs[legacyIndex].visible = true
   for (const id of remaining) tabs.push({ id, visible: true })
   if (!tabs.some(tab => tab.visible)) return tabSettings()
   return tabs
