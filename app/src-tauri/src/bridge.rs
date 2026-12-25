@@ -25,7 +25,7 @@ fn enabled(db: &Db) -> Result<bool> {
             r.get(0)
         })
         .optional()?
-        .unwrap_or(false))
+        .unwrap_or(true))
 }
 fn cleanup(db: &Db) -> Result<()> {
     db.sql.execute(
@@ -228,6 +228,42 @@ pub fn start(app: AppHandle) {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn service_enabled_by_default_and_permissions_persist() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = Db::open(tmp.path())?;
+        // 启动后 MCP 服务默认开启
+        assert!(enabled(&db)?);
+        // 显式关闭后保持关闭
+        db.profile
+            .execute("INSERT OR REPLACE INTO service VALUES(?,?)", params![db.uid, false])?;
+        assert!(!enabled(&db)?);
+        // 权限默认关闭（未授权客户端无记录）
+        let count: i64 = db
+            .profile
+            .query_row("SELECT count(*) FROM clients WHERE uid=?", [&db.uid], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(count, 0);
+        // 写入客户端权限后，重新打开数据库仍保持用户设置
+        let policy = json!({"todo": 2, "prompt": 1, "command": 0, "bookmark": 0, "reminder": 0});
+        db.profile.execute(
+            "INSERT OR REPLACE INTO clients VALUES(?,?,?)",
+            params![db.uid, "codex", policy.to_string()],
+        )?;
+        drop(db);
+
+        let reopened = Db::open(tmp.path())?;
+        assert!(!enabled(&reopened)?);
+        let saved: String = reopened.profile.query_row(
+            "SELECT policy FROM clients WHERE uid=? AND name=?",
+            params![reopened.uid, "codex"],
+            |r| r.get(0),
+        )?;
+        assert_eq!(serde_json::from_str::<V>(&saved)?, policy);
+        Ok(())
+    }
     struct Pair(String);
     impl Drop for Pair {
         fn drop(&mut self) {
