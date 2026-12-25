@@ -41,6 +41,8 @@ fn shared(pool: &mut HashSet<Arc<str>>, text: &str) -> Arc<str> {
 pub struct Report {
     pub status: Status,
     boundaries: [i64; 4],
+    invalid_by_period: [usize; 4],
+    pending_by_period: [usize; 4],
     pub sessions: BTreeMap<String, Vec<Item>>,
 }
 
@@ -80,9 +82,35 @@ impl Report {
                     .or_insert(Some(c));
             }
         }
+        let boundaries = Self::boundaries(status.as_of);
+        let [today, week, month, end] = boundaries;
+        let record_period = |buckets: &mut [usize; 4], at: Option<i64>, count: usize| {
+            if count == 0 {
+                return;
+            }
+            buckets[3] += count;
+            if let Some(at) = at.filter(|&t| t < end) {
+                if at >= today {
+                    buckets[0] += count;
+                }
+                if at >= week {
+                    buckets[1] += count;
+                }
+                if at >= month {
+                    buckets[2] += count;
+                }
+            }
+        };
+        let mut invalid_by_period = [0usize; 4];
+        let mut pending_by_period = [0usize; 4];
         let mut owned: HashMap<&str, (&Batch, &Call, i64)> = HashMap::new();
         for b in files {
             status.invalid += b.invalid;
+            record_period(
+                &mut invalid_by_period,
+                b.calls.iter().map(|c| c.at).max(),
+                b.invalid,
+            );
             status.unsupported += usize::from(b.unsupported);
             let mut prefix = !b.parent.is_empty();
             for c in &b.calls {
@@ -99,19 +127,22 @@ impl Report {
                         }
                     } else if c.legacy {
                         status.pending += 1;
+                        record_period(&mut pending_by_period, Some(c.at), 1);
                         continue;
                     }
                 }
                 if c.legacy {
                     if let Some(response) = intervals.get(c.key.as_str()) {
                         if response.is_none_or(|r| !r.same_usage(c.counts, c.reasoning)) {
-                            status.pending += 1
+                            status.pending += 1;
+                            record_period(&mut pending_by_period, Some(c.at), 1);
                         }
                         continue;
                     }
                 }
                 if c.pending {
                     status.pending += 1;
+                    record_period(&mut pending_by_period, Some(c.at), 1);
                     continue;
                 }
                 owned
@@ -122,7 +153,8 @@ impl Report {
                             if c.updated > old.1.updated {
                                 *old = (b, c, at)
                             } else if c.updated == old.1.updated && c.counts != old.1.counts {
-                                status.invalid += 1
+                                status.invalid += 1;
+                                record_period(&mut invalid_by_period, Some(c.at), 1);
                             }
                             old.2 = at;
                         }
@@ -158,7 +190,9 @@ impl Report {
             confirmed.get(&key).is_none_or(|first| *first >= *at)
         });
         let mut report = Self {
-            boundaries: Self::boundaries(status.as_of),
+            boundaries,
+            invalid_by_period,
+            pending_by_period,
             status,
             ..Default::default()
         };
@@ -417,9 +451,18 @@ impl Report {
         });
         let count = list.len();
         let (sessions, next) = q.page(list);
+        let period_index = match q.period {
+            Period::Today => 0,
+            Period::Week => 1,
+            Period::Month => 2,
+            Period::All => 3,
+        };
+        let mut status = self.status.clone();
+        status.invalid = self.invalid_by_period[period_index];
+        status.pending = self.pending_by_period[period_index];
         Snapshot {
             revision,
-            status: self.status.clone(),
+            status,
             price_version: &price::TABLE.version,
             summary,
             sources,

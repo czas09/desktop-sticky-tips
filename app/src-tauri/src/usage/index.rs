@@ -70,6 +70,14 @@ fn identity(path: &Path) -> Result<(String, u128)> {
     }
     Ok((identity, modified))
 }
+fn wal_identity(path: &Path) -> Result<String> {
+    match path.metadata() {
+        Ok(meta) if meta.len() == 0 => Ok("-".into()),
+        Ok(_) => Ok(identity(path)?.0),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("-".into()),
+        Err(e) => Err(e.into()),
+    }
+}
 impl File {
     fn fingerprint(&self) -> Result<(String, u128)> {
         let (mut s, t) = identity(&self.path)?;
@@ -82,7 +90,7 @@ impl File {
         if let Some(db) = &self.db {
             let mut wal = db.as_os_str().to_owned();
             wal.push("-wal");
-            let (w, _) = identity(Path::new(&wal))?;
+            let w = wal_identity(Path::new(&wal))?;
             s.push_str(&identity(db)?.0);
             s.push_str(&w);
         }
@@ -108,7 +116,7 @@ impl File {
             if !changed && !partial {
                 return result;
             }
-            let Some(delay) = delays.next().filter(|_| self.channel == Channel::Codex) else {
+            let Some(delay) = delays.next() else {
                 return if changed {
                     Err("读取过程中发生变更".into())
                 } else {

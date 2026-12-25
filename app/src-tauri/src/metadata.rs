@@ -123,9 +123,27 @@ fn favicon(url: Url) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+fn fallback_icon_url(url: &Url) -> Option<Url> {
+    let host = url.host()?;
+    if matches!(host, url::Host::Ipv4(_) | url::Host::Ipv6(_)) {
+        return None;
+    }
+    let domain = host.to_string();
+    let mut fallback = Url::parse("https://favicon.im/").ok()?;
+    fallback.path_segments_mut().ok()?.push(&domain);
+    Some(fallback)
+}
+
+fn push_unique(icons: &mut Vec<Url>, candidate: Url) {
+    if !icons.contains(&candidate) {
+        icons.push(candidate);
+    }
+}
+
 fn metadata(url: Url, include_title: bool) -> PageMetadata {
     let mut result = PageMetadata::default();
     let mut icons = Vec::new();
+    let original = url.clone();
     let mut origin = url.clone();
     if let Some((page, mime, bytes)) = fetch(url, 384 * 1024) {
         if mime.is_empty() || mime.contains("html") {
@@ -158,20 +176,24 @@ fn metadata(url: Url, include_title: bool) -> PageMetadata {
                 .filter_map(|element| page.join(element.attr("href")?).ok())
                 .filter(|url| matches!(url.scheme(), "https" | "http"));
             for candidate in candidates {
-                if !icons.contains(&candidate) {
-                    icons.push(candidate);
-                    if icons.len() == 3 {
-                        break;
-                    }
+                push_unique(&mut icons, candidate);
+                if icons.len() == 3 {
+                    break;
                 }
             }
         }
         origin = page;
     }
     if let Ok(default) = origin.join("/favicon.ico") {
-        if !icons.contains(&default) {
-            icons.push(default);
+        push_unique(&mut icons, default);
+    }
+    if original.origin() != origin.origin() {
+        if let Ok(default) = original.join("/favicon.ico") {
+            push_unique(&mut icons, default);
         }
+    }
+    if let Some(fallback) = fallback_icon_url(&original) {
+        push_unique(&mut icons, fallback);
     }
     result.favicon_url = icons.into_iter().find_map(favicon);
     result
@@ -220,5 +242,16 @@ mod tests {
         }
         assert!(public_address("1.1.1.1".parse().unwrap()));
         assert!(public_address("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn fallback_icon_only_uses_domain_name() {
+        let url = web_url("https://www.kdocs.cn/l/ckNupZXvFmTM?R=L1MvNA==#top").unwrap();
+        assert_eq!(
+            fallback_icon_url(&url).unwrap().as_str(),
+            "https://favicon.im/www.kdocs.cn"
+        );
+        let ip = web_url("http://93.184.216.34/doc").unwrap();
+        assert!(fallback_icon_url(&ip).is_none());
     }
 }

@@ -47,6 +47,12 @@ const detail = computed(() => current.value && { ...current.value.row, calls: cu
 const status = computed(() => snapshot.value?.status)
 const sources = ['Codex', 'Codex 归档', 'Antigravity', 'Insiders', 'Antigravity CLI']
 const failed = computed(() => sources.filter((_,i) => status.value?.failed[i]).join('、'))
+const caution = computed(() => {
+  const parts: string[] = []
+  if (status.value?.pending) parts.push(`${status.value.pending} 笔重复候选待核对`)
+  if (status.value?.invalid) parts.push(`${status.value.invalid} 条记录异常`)
+  return parts.length ? parts.join('，') + '。未确认用量未计入。' : ''
+})
 const emptyTitle = computed(() => {
   if (props.preview) return '暂无本机会话'
   if (failed.value || error.value) return '部分来源暂不可用'
@@ -198,9 +204,7 @@ onBeforeUnmount(() => {
         <span>{{ error || (failed || 'Antigravity') + ' 读取失败，保留上次结果。' }}</span>
         <button class="link-btn" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中' : '刷新' }}</button>
       </div>
-      <p v-if="status?.pending || status?.invalid" class="notice" role="status">
-        {{ status.pending }} 笔重复候选待核对，{{ status.invalid }} 条记录异常。未确认用量未计入。
-      </p>
+      <p v-if="caution" class="notice" role="status">{{ caution }}</p>
       <p v-if="status?.unsupported && summary.count" class="notice">部分 CLI 记录的当前格式未提供用量。</p>
       <div v-if="!summary.count" class="empty-state" role="status">
         <UsageMark :size="30"/>
