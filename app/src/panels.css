@@ -148,9 +148,12 @@ mark { background:var(--soft); color:var(--accent-primary); border-radius:5px; p
 .tasks .todo-card.is-completed .todo-title { text-decoration:line-through; color:var(--sub) }
 .tasks .todo-pin[aria-pressed=true] { color:var(--accent-primary) }
 .tasks .todo-pin[aria-pressed=true] svg { fill:currentColor }
+.tasks .pinned-indicator { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; color:var(--accent-primary); flex-shrink:0 }
+.tasks .pinned-indicator svg { fill:currentColor }
+.tasks .todo-card:is(:hover,:focus-within) .pinned-indicator { display:none }
 .tasks .todo-hover-tools { width:0; overflow:hidden; gap:4px; align-items:flex-end }
-.tasks .todo-card:is(:hover,:focus-within) .todo-hover-tools { width:104px; overflow:visible }
-.tasks .todo-tool-row { gap:2px; justify-content:flex-end }
+.tasks .todo-card:is(:hover,:focus-within) .todo-hover-tools { width:126px; overflow:visible }
+.tasks .todo-tool-row { gap:2px; justify-content:flex-end; align-items:center }
 .tasks .todo-meta { align-items:center }
 .tasks .todo-checkbox { margin:0; width:18px; height:18px; border-color:var(--sub) }
 .tasks .todo-checkbox:checked { background:var(--fill); border-color:var(--fill) }

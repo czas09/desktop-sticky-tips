@@ -442,10 +442,11 @@ defineExpose({ focusSearch })
             </div>
           </div>
 
-          <button class="tool-icon todo-pin" title="置顶待办" :aria-label="'置顶 ' + item.title" :aria-pressed="item.pinned" @click="item.pinned = !item.pinned; item.updatedAt = Date.now()"><Pin :size="15" /></button>
+          <span v-if="item.pinned" class="pinned-indicator" title="已置顶" aria-hidden="true"><Pin :size="13" /></span>
           <div class="todo-hover-tools">
             <div class="todo-tool-row">
               <span v-if="sort === 'manual'" class="tool-icon drag-handle" title="拖动排序"><GripVertical :size="15" /></span>
+              <button class="tool-icon todo-pin" title="置顶待办" :aria-label="'置顶 ' + item.title" :aria-pressed="item.pinned" @click="item.pinned = !item.pinned; item.updatedAt = Date.now()"><Pin :size="14" /></button>
               <button class="tool-icon" title="展开/收起备注" aria-label="展开或收起备注" @click="toggleNote(item.id)"><NotebookPen :size="13" /></button>
               <button class="tool-icon" title="编辑周期、提醒与备注" aria-label="编辑周期提醒与备注" @click="openEditor(item)"><Pencil :size="13" /></button>
               <button class="tool-icon add-tag" title="编辑标签" aria-label="编辑标签" @click="picker = item; tagQuery = ''"><Tags :size="13" /></button>
