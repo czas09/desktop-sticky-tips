@@ -119,6 +119,7 @@ button.tag-chip { appearance: none; border: 1px solid transparent; cursor: point
 .sort-ghost { opacity: 0.45; }
 .inline-edit { width: 100%; }
 .empty-state { color: var(--text-muted); text-align: center; margin: 21px 4px; font-size: 12px; }
+.site-badge.has-favicon { background: transparent; border: none; box-shadow: none; }
 .site-badge img { width: 18px; height: 18px; object-fit: contain; border-radius: 3px; }
 .usage { color: var(--text-muted); font-size: 11px; }
 .widget-footer { flex: none; min-height: 35px; }

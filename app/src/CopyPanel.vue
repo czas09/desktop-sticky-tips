@@ -18,6 +18,8 @@ const input = ref<HTMLInputElement>()
 const search = ref('')
 const sort = ref('manual')
 const failedIcons = ref(new Set<string>())
+const hasFavicon = (item: BookmarkItem) =>
+  Boolean(item.faviconUrl?.startsWith('data:image/') && !failedIcons.value.has(item.faviconUrl))
 const groupSizes = computed(()=>{
   const counts = new Map<string,number>()
   for (const item of props.items) {
@@ -156,8 +158,9 @@ defineExpose({ focusSearch:()=>input.value?.focus(), forget, reveal })
             <div class="entry-head">
               <span v-if="sort==='manual'" class="drag-handle" title="拖动排序"><GripVertical :size="15"/></span>
               <button class="copy-card-main" :aria-label="`复制 ${item.title}`" :title="'url' in item ? item.url : item.content" @click="copy(item,$event.shiftKey)">
-                <span v-if="'url' in item" class="site-badge" :style="{background:item.iconColor || '#0f6cbd'}">
-                  <img v-if="item.faviconUrl?.startsWith('data:image/') && !failedIcons.has(item.faviconUrl)" :src="item.faviconUrl" alt="" @error="failedIcons.add(item.faviconUrl!)">
+                <span v-if="'url' in item" class="site-badge" :class="{ 'has-favicon': hasFavicon(item) }"
+                  :style="hasFavicon(item) ? undefined : { background: item.iconColor || '#0f6cbd' }">
+                  <img v-if="hasFavicon(item)" :src="item.faviconUrl" alt="" @error="failedIcons.add(item.faviconUrl!)">
                   <template v-else>{{item.iconText || item.title.slice(0,2).toUpperCase()}}</template>
                 </span>
                 <span class="entry-name" :class="{ 'prompt-preview': kind==='prompt' }">
