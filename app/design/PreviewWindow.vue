@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { Bell, ChevronDown, CircleHelp, Folder, GitBranch, Globe, ListChecks,
   Maximize2, Minimize2, Minus, Moon, Rocket, StickyNote, Sun, Terminal, TextQuote, X } from 'lucide-vue-next'
-import { allPanels, type Panel } from '../src/model'
 import CharacterMark from '../src/CharacterMark.vue'
 import Tasks from './tabs/Tasks.vue'
 import Library from './tabs/Library.vue'
@@ -19,11 +18,18 @@ const props = defineProps<{
   helpLabel?: string
   simulateHotkey?: boolean
 }>()
-const tabs = [...allPanels.filter(p => p.id !== 'reading'), props.tab]
+// 独立原型沿用分开的资料页和提醒页，末位留给正在演示的功能。
+const tabs = [
+  { id:'todo', title:'待办' }, { id:'prompt', title:'提示词' },
+  { id:'bookmark', title:'网址' }, { id:'command', title:'常用指令' },
+  { id:'symbols', title:'字符' }, { id:'launch', title:'启动' },
+  { id:'reminder', title:'提醒' }, { id:'git', title:'Git' },
+  { id:'path', title:'路径' }, props.tab
+] as const
 const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
   symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, disk:props.tab.icon, reading:props.tab.icon }
 const libraries = ['prompt','bookmark','command','path'] as const
-const active = ref<Panel | typeof props.tab.id>(props.tab.id)
+const active = ref<typeof tabs[number]['id']>(props.tab.id)
 const index = computed(() => tabs.findIndex(t => t.id === active.value))
 const theme = ref<'dark' | 'light'>('dark')
 watchEffect(() => { document.documentElement.dataset.theme = theme.value })

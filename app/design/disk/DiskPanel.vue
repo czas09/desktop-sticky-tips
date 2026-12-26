@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Clock3, Copy, File, FileArchive, Files, FileVideo,
   Folder, FolderOpen, HardDrive, Info, ListFilter, RefreshCw, ScanSearch, ShieldCheck, Square, X } from 'lucide-vue-next'
-import { largeFiles, scopes, type Entry } from './samples'
+import { deferredDetails, formatCount, largeFiles, scopes, type Entry } from './samples'
 import './disk.css'
 
 const props = defineProps<{ visible:boolean }>()
@@ -15,22 +15,149 @@ const completed = ref(['昨天 20:24', '', ''])
 const last = computed(() => completed.value[selected.value])
 const stopped = ref('')
 const scanning = ref(false)
+const dirScanning = ref(false)
 const background = ref(false)
 const tick = ref(0)
+const includeFree = ref(true)
+const hoveredKey = ref('')
 const scanButton = ref<HTMLButtonElement>()
 const body = ref<HTMLElement>()
 const trail = ref<{ entry:Entry, offset:number, index:number }[]>([])
 const current = computed(() => trail.value.at(-1)?.entry ?? scope.value.root)
 const path = computed(() => scope.value.path + trail.value.map(t => t.entry.name + '\\').join(''))
+const isDriveRoot = computed(() => trail.value.length === 0 && scope.value.root === scope.value.drive.root)
 const files = ref(false)
 const minimum = ref(1)
-const rows = computed(() => files.value
-  ? largeFiles(current.value, path.value).filter(e => e.size >= minimum.value)
-  : current.value.children ?? [])
-const currentSize = computed(() => current.value.size.toFixed(1) + ' GB')
 const modal = ref<HTMLDialogElement>()
 const overlay = ref<'scope'|'info'|'locate'>('scope')
 const location = ref('')
+/** 按需补扫后的目录缓存，模拟仅补扫当前查看的深层目录 */
+const resolvedDirs = ref<Record<string, Entry[]>>({})
+
+const palette = [
+  '#E69F00', '#3B82F6', '#10B981', '#EC4899',
+  '#8B5CF6', '#F97316', '#14B8A6', '#E11D48'
+]
+const otherColor = '#9CA3AF'
+const freeColor = '#CBD5E1'
+
+const currentChildren = computed<Entry[]>(() => {
+  if (current.value.children?.length) return current.value.children
+  return resolvedDirs.value[current.value.name] ?? []
+})
+const needsDirScan = computed(() =>
+  !files.value && current.value.kind === 'folder' && current.value.deferred && !resolvedDirs.value[current.value.name]
+)
+const rows = computed(() => files.value
+  ? largeFiles(current.value, path.value).filter(e => e.size >= minimum.value)
+  : currentChildren.value)
+
+const currentSize = computed(() => current.value.size.toFixed(1) + ' GB')
+const freeSize = computed(() => Math.max(0, drive.value.total - drive.value.used))
+
+interface Slice {
+  key: string
+  label: string
+  size: number
+  ratio: number
+  color: string
+  d: string
+  entry?: Entry
+  entryIndex?: number
+  interactive: boolean
+}
+
+const MAX_SLICES = 8
+const R_OUT = 90
+const R_IN = 52
+
+function arcPath(startAngle: number, endAngle: number): string {
+  const sweep = endAngle - startAngle
+  if (sweep >= Math.PI * 2 - 0.0005) {
+    // 整圆用两段半圆弧绘制，避免 SVG 起终点重合
+    return [
+      `M 0 ${-R_OUT}`,
+      `A ${R_OUT} ${R_OUT} 0 1 1 0 ${R_OUT}`,
+      `A ${R_OUT} ${R_OUT} 0 1 1 0 ${-R_OUT}`,
+      `M 0 ${-R_IN}`,
+      `A ${R_IN} ${R_IN} 0 1 0 0 ${R_IN}`,
+      `A ${R_IN} ${R_IN} 0 1 0 0 ${-R_IN}`,
+      'Z'
+    ].join(' ')
+  }
+  const x1 = Math.sin(startAngle) * R_OUT
+  const y1 = -Math.cos(startAngle) * R_OUT
+  const x2 = Math.sin(endAngle) * R_OUT
+  const y2 = -Math.cos(endAngle) * R_OUT
+  const x3 = Math.sin(endAngle) * R_IN
+  const y3 = -Math.cos(endAngle) * R_IN
+  const x4 = Math.sin(startAngle) * R_IN
+  const y4 = -Math.cos(startAngle) * R_IN
+  const large = sweep > Math.PI ? 1 : 0
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R_OUT} ${R_OUT} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)} A ${R_IN} ${R_IN} 0 ${large} 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`
+}
+
+const colorByName = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  currentChildren.value.forEach((entry, i) => {
+    map[entry.name] = i < MAX_SLICES ? palette[i % palette.length] : otherColor
+  })
+  return map
+})
+
+const chartTotal = computed(() =>
+  isDriveRoot.value && includeFree.value ? current.value.size + freeSize.value : current.value.size
+)
+
+const slices = computed<Slice[]>(() => {
+  const items = currentChildren.value
+  const total = chartTotal.value || 1
+  const raw: { key:string, label:string, size:number, color:string, entry?:Entry, entryIndex?:number, interactive:boolean }[] = []
+
+  const shown = items.slice(0, MAX_SLICES)
+  shown.forEach((entry, i) => {
+    raw.push({
+      key: entry.name,
+      label: entry.name,
+      size: entry.size,
+      color: palette[i % palette.length],
+      entry,
+      entryIndex: i,
+      interactive: entry.kind !== 'group'
+    })
+  })
+  if (items.length > MAX_SLICES) {
+    const rest = items.slice(MAX_SLICES)
+    const restSize = rest.reduce((s, e) => s + e.size, 0)
+    raw.push({
+      key: '__other__',
+      label: `其他 (${rest.length} 项)`,
+      size: restSize,
+      color: otherColor,
+      interactive: false
+    })
+  }
+  if (isDriveRoot.value && includeFree.value && freeSize.value > 0) {
+    raw.push({
+      key: '__free__',
+      label: '可用空间',
+      size: freeSize.value,
+      color: freeColor,
+      interactive: false
+    })
+  }
+
+  let angle = 0
+  return raw.map(item => {
+    const ratio = item.size / total
+    const next = angle + ratio * Math.PI * 2
+    const slice: Slice = { ...item, ratio, d: arcPath(angle, next) }
+    angle = next
+    return slice
+  })
+})
+
+const activeSlice = computed(() => slices.value.find(s => s.key === hoveredKey.value))
 
 function show(view: typeof overlay.value, target = '') {
   overlay.value = view
@@ -41,6 +168,7 @@ function resetView() {
   trail.value = []
   files.value = false
   minimum.value = 1
+  hoveredKey.value = ''
   body.value?.scrollTo(0, 0)
 }
 function choose(i:number) {
@@ -55,17 +183,22 @@ function open(entry:Entry, index:number) {
   if (entry.kind === 'file') {
     show('locate', files.value ? entry.name : path.value + entry.name)
   } else if (entry.kind === 'folder') {
-    trail.value.push({ entry, index, offset:body.value?.scrollTop ?? 0 })
+    hoveredKey.value = ''
+    trail.value.push({ entry, index, offset: body.value?.scrollTop ?? 0 })
     nextTick(() => { body.value?.scrollTo(0, 0); document.getElementById('up')?.focus() })
   }
+}
+function onSliceClick(slice: Slice) {
+  if (slice.entry && slice.entryIndex !== undefined) open(slice.entry, slice.entryIndex)
 }
 function back() {
   const parent = trail.value.pop()
   if (!parent) return
   files.value = false
+  hoveredKey.value = ''
   nextTick(() => {
     body.value?.scrollTo(0, parent.offset)
-    document.getElementById('entry-' + parent.index)?.focus({ preventScroll:true })
+    document.getElementById('entry-' + parent.index)?.focus({ preventScroll: true })
   })
 }
 function onEscape(e:KeyboardEvent) {
@@ -79,11 +212,19 @@ function fileIcon(name:string) {
   return File
 }
 function percent(size:number) {
-  return size / current.value.size * 100
+  const base = isDriveRoot.value && includeFree.value && !files.value ? chartTotal.value : current.value.size
+  return size / (base || 1) * 100
+}
+function rowMeta(entry: Entry): string {
+  const parts: string[] = []
+  if (entry.files && entry.kind !== 'file') parts.push(formatCount(entry.files) + ' 文件')
+  if (entry.updated) parts.push(entry.updated)
+  return parts.join(' · ')
 }
 
 // 演示时钟只在手动开始后存在。已用比例来自容量卡，与扫描进度无关。
 let timer = 0
+let dirTimer = 0
 const steps = 48
 const scanned = computed(() => Math.floor(scope.value.count * tick.value / steps).toLocaleString('zh-CN'))
 const cursor = computed(() => {
@@ -95,6 +236,7 @@ function start() {
   stopped.value = ''
   tick.value = 0
   scanning.value = true
+  hoveredKey.value = ''
   scanButton.value?.focus()
   body.value?.scrollTo(0, 0)
   timer = window.setInterval(() => {
@@ -107,23 +249,40 @@ function finish(reason = '') {
   background.value = false
   stopped.value = reason
   if (!reason) {
-    completed.value[selected.value] = '今天 ' + new Date().toTimeString().slice(0,5)
+    completed.value[selected.value] = '今天 ' + new Date().toTimeString().slice(0, 5)
     resetView()
   }
 }
+function scanCurrentDir() {
+  if (dirScanning.value) return
+  const target = current.value.name
+  dirScanning.value = true
+  dirTimer = window.setTimeout(() => {
+    resolvedDirs.value = {
+      ...resolvedDirs.value,
+      [target]: deferredDetails[target] ?? [
+        { name: '缓存文件', size: +(current.value.size * 0.65).toFixed(1), kind: 'group', files: 120 },
+        { name: '其他文件', size: +(current.value.size * 0.35).toFixed(1), kind: 'group', files: 45 }
+      ]
+    }
+    dirScanning.value = false
+  }, 900)
+}
 function leave() {
   if (scanning.value && !background.value) finish('离开页面，扫描已停止')
+  if (dirScanning.value) { clearTimeout(dirTimer); dirScanning.value = false }
 }
 function visibility() { if (document.hidden) leave() }
 watch(() => props.visible, visible => { if (!visible) leave() })
 watch(background, enabled => emit('background', enabled))
-watch([files, minimum], () => body.value?.scrollTo(0,0))
+watch([files, minimum], () => { hoveredKey.value = ''; body.value?.scrollTo(0, 0) })
 onMounted(() => {
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('keydown', onEscape)
 })
 onBeforeUnmount(() => {
   clearInterval(timer)
+  clearTimeout(dirTimer)
   document.removeEventListener('visibilitychange', visibility)
   window.removeEventListener('keydown', onEscape)
 })
@@ -137,7 +296,7 @@ onBeforeUnmount(() => {
           <button class="drive" aria-label="选择扫描范围" aria-haspopup="dialog" :disabled="scanning" @click="show('scope')">
             <HardDrive :size="16"/>{{ drive.label }}<ChevronDown :size="15"/>
           </button>
-          <div class="free"><strong>{{ (drive.total-drive.used).toFixed(1) }}</strong> GB 可用</div>
+          <div class="free"><strong>{{ freeSize.toFixed(1) }}</strong> GB 可用</div>
           <span>已用 {{ drive.used }} GB，共 {{ drive.total }} GB</span>
         </div>
         <div class="ring" :style="{ '--task-ratio': usage/100 }"><b>{{ usage }}%<small>已用</small></b></div>
@@ -191,18 +350,83 @@ onBeforeUnmount(() => {
         <h2>哪些文件最占空间？</h2>
         <p>点「开始扫描」查看 {{ scope.path }} 下的目录和大文件。只统计大小，不读取文件内容。</p>
       </div>
+      <div v-else-if="needsDirScan" class="scan-state">
+        <template v-if="dirScanning">
+          <div class="pulse" role="progressbar" aria-label="正在扫描当前目录"></div>
+          <h2>正在扫描 {{ current.name }}…</h2>
+          <code>{{ path }}</code>
+        </template>
+        <template v-else>
+          <ScanSearch :size="28"/>
+          <h2>未保留下级明细</h2>
+          <p>全盘扫描为节省内存仅缓存了有限层级。{{ current.name }} 约 {{ currentSize }}（{{ formatCount(current.files) }} 个文件），点击可单独补扫。</p>
+          <button class="btn-primary" @click="scanCurrentDir"><ScanSearch :size="15"/>扫描此目录</button>
+        </template>
+      </div>
       <template v-else>
-        <div v-if="rows.length" class="entries">
+        <!-- 可交互扇形/环形图（仅目录视图） -->
+        <div v-if="!files && slices.length" class="chart-card">
+          <div class="chart-head">
+            <span class="chart-hint" role="status">
+              <template v-if="activeSlice">
+                <strong>{{ activeSlice.label }}</strong> · {{ activeSlice.size.toFixed(1) }} GB ({{ (activeSlice.ratio * 100).toFixed(1) }}%)
+              </template>
+              <template v-else>悬停联动，点击扇区或列表下钻</template>
+            </span>
+            <label v-if="isDriveRoot" class="free-toggle">
+              <input v-model="includeFree" type="checkbox">含可用
+            </label>
+          </div>
+          <div class="donut-wrap" @mouseleave="hoveredKey=''">
+            <svg class="donut-svg" viewBox="-100 -100 200 200" role="img" :aria-label="current.name + ' 空间占用扇形图'">
+              <path v-for="slice in slices" :key="slice.key" :d="slice.d" :fill="slice.color"
+                class="donut-slice"
+                :class="{
+                  'is-static': !slice.interactive,
+                  'is-active': hoveredKey === slice.key,
+                  'is-dimmed': hoveredKey && hoveredKey !== slice.key
+                }"
+                @mouseenter="hoveredKey = slice.key"
+                @click="onSliceClick(slice)">
+                <title>{{ slice.label }}：{{ slice.size.toFixed(1) }} GB ({{ (slice.ratio * 100).toFixed(1) }}%)</title>
+              </path>
+            </svg>
+            <button class="donut-center" :disabled="!trail.length" :aria-label="trail.length ? '返回上一级' : '当前目录汇总'" @click="back">
+              <strong>{{ activeSlice ? activeSlice.size.toFixed(1) + ' G' : chartTotal.toFixed(0) + ' G' }}</strong>
+              <span>{{ activeSlice ? activeSlice.label : (isDriveRoot && includeFree ? '整盘总计' : current.name) }}</span>
+              <small v-if="trail.length && !activeSlice"><ArrowLeft :size="10"/>返回上级</small>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="rows.length" class="entries" @mouseleave="hoveredKey=''">
           <component :is="entry.kind==='group'?'div':'button'" v-for="(entry,i) in rows"
-            :id="'entry-'+i" :key="entry.name" class="disk-row" :title="entry.name" @click="open(entry,i)">
-            <component :is="entry.kind==='folder'?Folder:entry.kind==='group'?Files:fileIcon(entry.name)" class="glyph" :size="18"/>
-            <span class="name">{{ entry.name.split('\\').at(-1) }}</span>
+            :id="'entry-'+i" :key="entry.name" class="disk-row"
+            :class="{
+              'is-active': !files && hoveredKey === entry.name,
+              'is-dimmed': !files && hoveredKey && hoveredKey !== entry.name
+            }"
+            :style="!files ? { '--slice-color': colorByName[entry.name] } : undefined"
+            :title="entry.name"
+            @mouseenter="!files && (hoveredKey = entry.name)"
+            @focus="!files && (hoveredKey = entry.name)"
+            @blur="!files && (hoveredKey = '')"
+            @click="open(entry,i)">
+            <span v-if="!files" class="swatch" :style="{ background: colorByName[entry.name] }"></span>
+            <component :is="entry.kind==='folder'?Folder:entry.kind==='group'?Files:fileIcon(entry.name)" v-else class="glyph" :size="18"/>
+            <span class="name-line">
+              <span class="name">{{ entry.name.split('\\').at(-1) }}</span>
+              <span v-if="entry.tag" class="tag">{{ entry.tag }}</span>
+            </span>
             <b>{{ entry.size.toFixed(1) }} GB</b>
             <ChevronRight v-if="entry.kind==='folder'" :size="15"/>
             <FolderOpen v-if="entry.kind==='file'" :size="15"/>
             <span v-if="files" class="parent truncate"><bdi dir="ltr">{{ entry.name.slice(0,entry.name.lastIndexOf('\\')+1) }}</bdi></span>
             <template v-else>
-              <span class="bar"><i :style="{ width:percent(entry.size)+'%' }"></i></span>
+              <span class="meta-line">
+                <span class="bar"><i :style="{ width:percent(entry.size)+'%' }"></i></span>
+                <span v-if="rowMeta(entry)" class="meta-text">{{ rowMeta(entry) }}</span>
+              </span>
               <small>{{ percent(entry.size).toFixed(1) }}%</small>
             </template>
           </component>
@@ -237,7 +461,7 @@ onBeforeUnmount(() => {
         <p>{{ scope.path }} 共统计 {{ scope.count.toLocaleString('zh-CN') }} 个文件，合计 {{ scope.root.size.toFixed(1) }} GB。条形和百分比表示各项占当前目录的比例。</p>
         <p v-if="scope.skipped">跳过了 {{ scope.skipped }} 个无权访问或指向其他位置的目录。</p>
         <p>容量卡显示系统报告的整盘用量。列表按文件大小估算，受权限、硬链接和压缩等影响，合计可能不同，也不代表可释放空间。</p>
-        <p>大文件只列出当前目录及其子目录中最大的 100 个文件，最小 1 GB。</p>
+        <p>深层目录默认不保留全部明细，下钻时可点击「扫描此目录」按需补扫。大文件只列出当前目录及其子目录中最大的 100 个文件，最小 1 GB。</p>
       </template>
       <template v-else>
         <code>{{ location }}</code>

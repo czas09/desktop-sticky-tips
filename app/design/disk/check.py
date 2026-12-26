@@ -37,7 +37,35 @@ with sync_playwright() as api:
 
     expect(rows).to_have_count(7)
     expect(status).to_contain_text("昨天")
+    expect(disk.locator(".donut-slice")).to_have_count(8)
     capture("overview")
+    # 验证扇形图与列表联动、含可用切换及点击中心圆返回
+    disk.get_by_label("含可用").uncheck()
+    expect(disk.locator(".donut-slice")).to_have_count(7)
+    disk.get_by_label("含可用").check()
+    expect(disk.locator(".donut-slice")).to_have_count(8)
+    disk.locator(".donut-slice").first.hover()
+    expect(disk.locator(".chart-hint")).to_contain_text("视频素材")
+    disk.locator(".donut-slice").first.click()
+    expect(disk.locator(".path")).to_have_text("D:\\视频素材\\")
+    disk.locator(".donut-center").click()
+    expect(disk.locator(".path")).to_have_text("D:\\")
+
+    # 验证深层目录按需补扫
+    rows.nth(1).click()  # workspace
+    expect(disk.locator(".path")).to_have_text("D:\\workspace\\")
+    rows.nth(1).click()  # 桌面工具
+    expect(disk.locator(".path")).to_have_text("D:\\workspace\\桌面工具\\")
+    disk.get_by_role("button", name="build-target").click()
+    expect(disk.get_by_role("button", name="扫描此目录")).to_be_visible()
+    click("扫描此目录")
+    page.clock.run_for(1200)
+    expect(disk.locator(".donut-slice")).to_have_count(2)
+    expect(rows).to_have_count(2)
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    expect(disk.locator(".path")).to_have_text("D:\\")
     for w, h in [(380, 800), (950, 720), (360, 380)]:
         page.set_viewport_size({"width": w, "height": h})
         if w == 950:
