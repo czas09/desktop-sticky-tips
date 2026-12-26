@@ -15,6 +15,29 @@ function Start-StickyTips {
     Write-Host "桌面小贴士正在运行，PID $($process.Id)"
 }
 
+function Remove-OldProgramBackups([string]$Keep) {
+    # 只识别本脚本使用过的时间戳和 GUID，不匹配手动备份或数据文件。
+    $id = '(?:[0-9]{8}-[0-9]{6}-[0-9]{3}|[0-9]{14}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})'
+    $pattern = "^desktop-sticky-tips\.exe\.$id\.bak(?:\.mcp|\.running|\.failed-mcp)?\z"
+    $files = @(Get-ChildItem -LiteralPath (Split-Path $installed) -File | Where-Object {
+        $_.Name -match $pattern -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    })
+    if (!$Keep) {
+        # 相同构建只重启，保留上次更新留下的版本。
+        $Keep = ($files | Where-Object Extension -eq '.bak' |
+            Sort-Object CreationTimeUtc -Descending | Select-Object -First 1).FullName
+    }
+    foreach ($file in $files) {
+        if ($file.FullName -in $Keep, "$Keep.mcp") { continue }
+        try {
+            Remove-Item -LiteralPath $file.FullName
+        } catch {
+            # 已连接的旧桥接进程可能仍占用文件，下次部署重试。
+            Write-Warning "未能清理旧备份 $($file.FullName)（$_）"
+        }
+    }
+}
+
 Push-Location $app
 try {
     npm.cmd run desktop -- build --no-bundle
@@ -40,17 +63,12 @@ $instances = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
 if ($instances | Where-Object { $_.Path -ne $installed }) {
     throw '检测到其他路径的同名实例，请先退出该实例，以免触发单实例限制。'
 }
-$backup = "$installed.$(Get-Date -Format yyyyMMdd-HHmmss-fff).bak"
 $profileDb = Join-Path $env:LOCALAPPDATA 'com.desktopstickytips.widget/profile.sqlite3'
 $hadSqlite = Test-Path -LiteralPath $profileDb
-$bridgeBackup = "$backup.mcp"
-$replaceBridge = !(Test-Path -LiteralPath $bridge) -or (Get-FileHash -LiteralPath $bridge).Hash -ne $bridgeHash
+$hadBridge = Test-Path -LiteralPath $bridge -PathType Leaf
+$replaceBridge = !$hadBridge -or (Get-FileHash -LiteralPath $bridge).Hash -ne $bridgeHash
+$replaceMain = (Get-FileHash -LiteralPath $installed).Hash -ne $hash
 if ($instances.Count -gt 1) { throw '存在多个运行实例，未替换程序。' }
-[IO.File]::Copy($installed, $backup)
-Write-Host "原程序已备份至 $backup"
-if ($replaceBridge -and (Test-Path -LiteralPath $bridge)) {
-    [IO.File]::Copy($bridge, $bridgeBackup)
-}
 
 # 单实例插件把参数转发给指定 PID。退出动作仍由前端完成保存后发起。
 # 旧版不认识该请求时必须先从托盘退出，不能强制停止或提前更换桥接程序。
@@ -70,16 +88,36 @@ if (Get-Process -Name $name -ErrorAction SilentlyContinue) {
     throw '检测到新启动的实例，未替换程序。'
 }
 
+if (!$replaceMain -and !$replaceBridge) {
+    Start-StickyTips
+    Remove-OldProgramBackups
+    return
+}
+
+$backup = "$installed.$(Get-Date -Format yyyyMMdd-HHmmss-fff).bak"
+$bridgeBackup = "$backup.mcp"
+$mainSaved = $false
+$bridgeSaved = $false
+$bridgeInstalled = $false
 try {
-    if ($replaceBridge) {
-        if (Test-Path -LiteralPath $bridge) {
-            # 原子换名保留已连接的进程，下次调用由客户端重启桥接。
-            Move-Item -LiteralPath $bridge -Destination "$backup.running"
+    [IO.File]::Copy($installed, $backup)
+    $mainSaved = $true
+    if ($hadBridge) {
+        if ($replaceBridge) {
+            # 已连接的进程可继续运行，改名后的文件直接作为唯一的桥接备份。
+            [IO.File]::Move($bridge, $bridgeBackup)
+        } else {
+            [IO.File]::Copy($bridge, $bridgeBackup)
         }
+        $bridgeSaved = $true
+    }
+    Write-Host "原程序已备份至 $backup"
+    if ($replaceBridge) {
         [IO.File]::Copy($bridgeSource, $bridge)
+        $bridgeInstalled = $true
     }
     if ((Get-FileHash -LiteralPath $bridge).Hash -ne $bridgeHash) { throw 'MCP 校验失败' }
-    [IO.File]::Copy($source, $installed, $true)
+    if ($replaceMain) { [IO.File]::Copy($source, $installed, $true) }
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $hash) {
         throw '更新后文件校验失败。'
     }
@@ -91,15 +129,21 @@ try {
         throw "启动失败（$failure），SQLite 已初始化。为防止旧版读取过期数据，已停止自动降级。原程序位于 $backup"
     }
     try {
-        if (Test-Path -LiteralPath "$backup.running") {
+        if ($replaceBridge -and $bridgeSaved) {
             [IO.File]::Copy($bridgeBackup, $bridge, $true)
-        } elseif ($replaceBridge -and !(Test-Path -LiteralPath $bridgeBackup) -and (Test-Path -LiteralPath $bridge)) {
-            Move-Item -LiteralPath $bridge -Destination "$backup.failed-mcp"
+        } elseif (!$hadBridge -and $bridgeInstalled) {
+            Remove-Item -LiteralPath $bridge
         }
-        [IO.File]::Copy($backup, $installed, $true)
+        if ($replaceMain -and $mainSaved) { [IO.File]::Copy($backup, $installed, $true) }
         Start-StickyTips
     } catch {
         throw "更新失败（$failure），恢复未完成（$_）。备份位于 $backup"
     }
+    # 已恢复的版本无需重复保留，之前的回滚备份仍然有效。
+    if ($bridgeSaved) { Remove-Item -LiteralPath $bridgeBackup -ErrorAction Continue }
+    if ($mainSaved) { Remove-Item -LiteralPath $backup -ErrorAction Continue }
     throw "更新失败（$failure），已恢复并启动原版本。"
 }
+
+# 启动和校验成功后再淘汰上一组备份，清理失败不触发回滚。
+Remove-OldProgramBackups -Keep $backup
