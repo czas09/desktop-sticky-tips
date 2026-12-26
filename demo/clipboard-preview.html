@@ -1,0 +1,1152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌面小贴士 · 方案 A 剪贴板合并原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr;
+      color: #303437; background: #e9edee radial-gradient(#cdd3d6 .8px, transparent 1px) center / 18px 18px;
+      font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    .demo-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+      padding: 10px 3vw; background: #fff; border-bottom: 1px solid #d8dddf;
+    }
+    .demo-bar strong { display: flex; align-items: center; gap: 9px; font-size: 15px; white-space: nowrap; }
+    .demo-bar strong::before {
+      content: ""; width: 20px; height: 20px; border-radius: 4px;
+      background: linear-gradient(135deg, #ffda62 68%, #cb8d14 69% 82%, transparent 83%);
+    }
+    .demo-desc { font-size: 12px; color: #586268; }
+    .demo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+    .demo-controls label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #4a5568; }
+    .demo-controls select, .demo-btn {
+      font: inherit; font-size: 12px; height: 30px; padding: 0 10px;
+      border: 1px solid #cbd2d6; border-radius: 6px; background: #fff; color: #2b3135; cursor: pointer;
+    }
+    .demo-btn:hover { background: #f3f5f6; border-color: #aeb6bb; }
+    .demo-btn.is-warn { color: #8c2d23; border-color: #e4b7b2; background: #fff6f5; }
+    .demo-btn.is-warn:hover { background: #ffecea; }
+    .stage { display: grid; place-items: center; padding: 16px 8px; }
+
+    /* ======================== 小贴士正式版视觉变量 ======================== */
+    .widget-frame {
+      --font-sans: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "Cascadia Code", "Consolas", ui-monospace, SFMono-Regular, monospace;
+      width: min(100vw - 16px, 380px);
+      height: max(380px, min(760px, 100dvh - 96px));
+      border-radius: 11px; overflow: hidden;
+      display: flex; flex-direction: column; position: relative;
+      font-family: var(--font-sans);
+      transition: width 180ms ease, height 180ms ease;
+    }
+    .widget-frame[data-size="360"] { width: 360px; height: 380px; }
+    .widget-frame[data-size="950"] { width: min(100vw - 16px, 950px); height: 720px; }
+
+    .widget-frame[data-theme="dark"] {
+      --panel-top: #26262A;
+      --panel-solid: #1A1A1D;
+      --paper-card: #29292D;
+      --paper-card-hover: #323238;
+      --well: #19191C;
+      --ink: #F6F4EE;
+      --sub: #B8B7BA;
+      --fill: #FFE34F;
+      --fill-ink: #26200C;
+      --accent: #FFE34F;
+      --soft: rgba(255, 227, 79, 0.14);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --field: #303036;
+      --field-line: #83838E;
+      --field-hint: #BDBDC7;
+      --success: #34D399;
+      --success-bg: rgba(52, 211, 153, 0.14);
+      --danger: #FFABA1;
+      --danger-bg: rgba(255, 118, 105, 0.14);
+      --badge-url: #60B0FF; --badge-url-bg: rgba(59, 158, 255, 0.15);
+      --badge-code: #C4B5FD; --badge-code-bg: rgba(167, 139, 250, 0.16);
+      --badge-path: #FCD34D; --badge-path-bg: rgba(252, 211, 77, 0.14);
+      --badge-prompt: #6EE7B7; --badge-prompt-bg: rgba(52, 211, 153, 0.14);
+      --shadow: 0 18px 42px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.09);
+      color: var(--ink);
+      background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-solid) 100%);
+      box-shadow: var(--shadow);
+    }
+    .widget-frame[data-theme="light"] {
+      --panel-top: #FFF8DA;
+      --panel-solid: #FAE9B2;
+      --paper-card: #FFF9E2;
+      --paper-card-hover: #FFFDF2;
+      --well: #F6E8B9;
+      --ink: #332812;
+      --sub: #624E26;
+      --fill: #F7C745;
+      --fill-ink: #26200C;
+      --accent: #71510D;
+      --soft: rgba(113, 81, 13, 0.12);
+      --border-subtle: rgba(82, 60, 14, 0.13);
+      --border-strong: rgba(82, 60, 14, 0.24);
+      --field: #FFFDF6;
+      --field-line: #947637;
+      --field-hint: #775E2D;
+      --success: #0E8A5F;
+      --success-bg: rgba(16, 185, 129, 0.12);
+      --danger: #A23228;
+      --danger-bg: rgba(162, 50, 40, 0.10);
+      --badge-url: #0F6CBD; --badge-url-bg: rgba(15, 108, 189, 0.11);
+      --badge-code: #6D28D9; --badge-code-bg: rgba(109, 40, 217, 0.10);
+      --badge-path: #8A5306; --badge-path-bg: rgba(217, 119, 6, 0.12);
+      --badge-prompt: #0E7A55; --badge-prompt-bg: rgba(14, 138, 95, 0.11);
+      --shadow: 0 14px 36px rgba(48, 36, 10, 0.20), 0 0 0 1px rgba(82, 60, 14, 0.16);
+      color: var(--ink);
+      background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-solid) 100%);
+      box-shadow: var(--shadow);
+    }
+
+    button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 1px;
+    }
+
+    /* 顶栏 */
+    .widget-header { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px; flex: 0 0 auto; }
+    .current-panel {
+      display: inline-flex; align-items: center; gap: 7px; padding: 3px 6px; margin-left: -6px;
+      border-radius: 7px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em;
+    }
+    .current-panel:hover { background: var(--soft); }
+    .current-panel .chev { color: var(--sub); }
+    .drag-space { flex: 1; }
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--sub); transition: background 140ms, color 140ms;
+    }
+    .icon-btn:hover { background: var(--soft); color: var(--ink); }
+    .icon-btn.is-active { color: var(--accent); }
+
+    /* 精简后的 6 项主导航（Alt+1 ~ Alt+6 全覆盖） */
+    .tab-group {
+      margin: 2px 15px 8px; padding: 3px; border-radius: 10px; background: var(--well);
+      display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: relative;
+      border: 1px solid var(--border-subtle); flex: 0 0 auto;
+    }
+    .tab-btn {
+      height: 32px; display: flex; align-items: center; justify-content: center; gap: 4px;
+      color: var(--sub); position: relative; z-index: 1; border-radius: 7px;
+      transition: color 140ms; font-size: 12px;
+    }
+    .tab-btn:hover { color: var(--ink); }
+    .tab-btn.is-active { color: var(--fill-ink); font-weight: 600; }
+    .tab-pill {
+      position: absolute; top: 3px; bottom: 3px; left: 3px;
+      width: calc((100% - 6px) / 6);
+      transform: translateX(calc(var(--tab-idx, 1) * 100%));
+      background: var(--fill); border-radius: 7px; pointer-events: none;
+      transition: transform 240ms cubic-bezier(.22, .8, .25, 1);
+    }
+
+    /* 二级分段：历史 / 常用 / 字符 */
+    .sub-seg {
+      margin: 0 14px 8px; padding: 3px; border-radius: 9px; background: var(--well);
+      border: 1px solid var(--border-subtle);
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; flex: 0 0 auto;
+    }
+    .sub-btn {
+      height: 29px; border-radius: 6.5px; font-size: 12.5px; font-weight: 500; color: var(--sub);
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      transition: background 140ms, color 140ms;
+    }
+    .sub-btn:hover { color: var(--ink); }
+    .sub-btn.is-active {
+      background: var(--paper-card); color: var(--ink); font-weight: 650;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--border-subtle);
+    }
+    .sub-count { font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; font-weight: 500; }
+
+    /* 主容器 */
+    .workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+    /* 工具区 */
+    .widget-toolbar { padding: 0 14px 8px; display: flex; flex-direction: column; gap: 7px; flex: 0 0 auto; }
+    .input-row { display: flex; align-items: center; gap: 6px; }
+    .search-box {
+      flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; gap: 7px;
+      padding: 0 9px; border-radius: 8px; background: var(--field);
+      border: 1px solid var(--field-line); transition: border-color 140ms, box-shadow 140ms;
+    }
+    .search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--soft); }
+    .search-box svg { color: var(--sub); flex: 0 0 auto; }
+    .search-box input {
+      flex: 1; min-width: 0; border: 0; background: none; color: var(--ink);
+      font: inherit; font-size: 13px; outline: none;
+    }
+    .search-box input::placeholder { color: var(--field-hint); }
+    .clear-search { color: var(--sub); width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; }
+    .clear-search:hover { background: var(--soft); color: var(--ink); }
+
+    .record-toggle {
+      height: 34px; padding: 0 9px; border-radius: 8px; display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; font-weight: 600; white-space: nowrap; flex: 0 0 auto;
+      border: 1px solid var(--border-strong); background: var(--paper-card); color: var(--ink);
+    }
+    .record-toggle:hover { background: var(--paper-card-hover); }
+    .record-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+    .record-toggle.is-paused { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
+    .record-toggle.is-paused .record-dot { background: var(--danger); }
+
+    .btn-primary {
+      height: 34px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      background: var(--fill); color: var(--fill-ink); display: inline-flex; align-items: center; gap: 5px;
+      white-space: nowrap; flex: 0 0 auto;
+    }
+    .btn-primary:hover { filter: brightness(0.96); }
+    .btn-secondary {
+      height: 34px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+      background: var(--paper-card); color: var(--ink); border: 1px solid var(--border-strong);
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .btn-secondary:hover { background: var(--paper-card-hover); }
+
+    /* 筛选栏 */
+    .filter-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .pills { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+    .pills::-webkit-scrollbar { display: none; }
+    .filter-pill {
+      height: 25px; padding: 0 8px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+      color: var(--sub); border: 1px solid transparent; transition: all 140ms;
+    }
+    .filter-pill:hover { background: var(--soft); color: var(--ink); }
+    .filter-pill.is-active {
+      background: var(--soft); color: var(--accent);
+      border-color: color-mix(in srgb, var(--accent) 32%, transparent); font-weight: 600;
+    }
+    .clear-btn {
+      height: 25px; padding: 0 7px; border-radius: 6px; font-size: 12px; color: var(--sub);
+      display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; flex: 0 0 auto;
+    }
+    .clear-btn:hover { background: var(--danger-bg); color: var(--danger); }
+
+    /* 状态提示横条 */
+    .status-banner {
+      margin: 0 14px 6px; padding: 6px 10px; border-radius: 8px; font-size: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--danger-bg); color: var(--danger);
+      border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    }
+    .status-banner button { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+    /* 正文滚动区 */
+    .widget-body {
+      flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 10px;
+      display: flex; flex-direction: column; gap: 10px;
+      scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+    }
+    .group-head {
+      display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 2px 5px;
+      font-size: 12px; font-weight: 600; color: var(--accent);
+    }
+    .group-head .count { font-weight: 500; color: var(--sub); font-variant-numeric: tabular-nums; }
+    .group-head .chev { margin-left: auto; color: var(--sub); transition: transform 160ms; }
+    .group-head.is-folded .chev { transform: rotate(-90deg); }
+
+    .card-list { display: flex; flex-direction: column; gap: 6px; }
+    .clip-card {
+      background: var(--paper-card); border: 1px solid var(--border-subtle); border-radius: 9px;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch;
+      transition: background 140ms, border-color 140ms, box-shadow 140ms;
+    }
+    .clip-card:hover, .clip-card.is-selected { background: var(--paper-card-hover); border-color: var(--border-strong); }
+    .clip-card.is-selected { box-shadow: inset 2px 0 0 var(--accent); }
+    .clip-card.is-copied { border-color: var(--success); background: var(--success-bg); }
+    .clip-main {
+      padding: 8px 6px 8px 10px; text-align: left; display: flex; flex-direction: column; gap: 4px;
+      min-width: 0; border-radius: 9px 0 0 9px;
+    }
+    .entry-title { font-size: 13.5px; font-weight: 600; color: var(--ink); line-height: 1.35; }
+    .clip-text {
+      font-size: 13px; line-height: 1.45; color: var(--ink);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      word-break: break-word;
+    }
+    .clip-text.is-sub { font-size: 12px; color: var(--sub); -webkit-line-clamp: 2; }
+    .clip-text.is-mono { font-family: var(--font-mono); font-size: 12px; }
+    .color-inline { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 13px; }
+    .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(128,128,128,.35); flex: 0 0 auto; }
+
+    .clip-meta {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; font-size: 11px; color: var(--sub);
+      font-variant-numeric: tabular-nums;
+    }
+    .kind-chip {
+      padding: 0 5px; height: 17px; border-radius: 4px; font-size: 10.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 3px; line-height: 1;
+    }
+    .kind-chip.url, .kind-chip.bookmark { color: var(--badge-url); background: var(--badge-url-bg); }
+    .kind-chip.code, .kind-chip.command { color: var(--badge-code); background: var(--badge-code-bg); }
+    .kind-chip.path { color: var(--badge-path); background: var(--badge-path-bg); }
+    .kind-chip.prompt { color: var(--badge-prompt); background: var(--badge-prompt-bg); }
+    .kind-chip.text, .kind-chip.color { color: var(--sub); background: var(--soft); }
+    .repeat-badge { font-weight: 600; color: var(--accent); }
+    .index-key {
+      font-family: var(--font-mono); font-size: 10px; padding: 0 4px; border-radius: 4px;
+      border: 1px solid var(--border-strong); color: var(--sub); opacity: .75;
+    }
+    .copied-tag { display: inline-flex; align-items: center; gap: 3px; color: var(--success); font-weight: 600; font-size: 11px; }
+
+    .clip-actions { display: flex; align-items: flex-start; gap: 1px; padding: 6px 5px 6px 0; }
+    .clip-act {
+      width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--sub); opacity: 0.72; transition: opacity 140ms, background 140ms, color 140ms;
+    }
+    .clip-card:hover .clip-act, .clip-card:focus-within .clip-act, .clip-act.is-pinned { opacity: 1; }
+    .clip-act:hover { background: var(--soft); color: var(--ink); }
+    .clip-act.is-pinned { color: var(--accent); }
+    .clip-act.is-text { width: auto; padding: 0 6px; font-size: 11px; font-weight: 600; opacity: 1; color: var(--accent); }
+
+    /* 指令行卡片 */
+    .cmd-lines {
+      margin: 0 10px 8px; padding: 5px; border-radius: 7px; background: var(--well);
+      border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 2px;
+      grid-column: 1 / -1;
+    }
+    .cmd-line {
+      display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: 5px;
+      font-family: var(--font-mono); font-size: 11.5px; text-align: left; color: var(--ink);
+    }
+    .cmd-line:hover { background: var(--soft); }
+    .cmd-line .ln { color: var(--sub); width: 14px; text-align: right; font-size: 10.5px; user-select: none; }
+    .cmd-line code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* 提示词行内填变量 */
+    .inline-fill {
+      grid-column: 1 / -1; margin: 0 10px 9px; padding: 8px; border-radius: 8px;
+      background: var(--well); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .inline-fill label { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--sub); }
+    .inline-fill input {
+      flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 6px;
+      background: var(--field); border: 1px solid var(--field-line); color: var(--ink); font-size: 12px;
+    }
+    .inline-preview { font-size: 12px; color: var(--ink); line-height: 1.45; white-space: pre-wrap; padding: 4px 2px; }
+    .inline-preview mark { background: var(--soft); color: var(--accent); border-radius: 3px; padding: 0 2px; }
+
+    /* 字符 6 列网格 */
+    .symbol-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+    .symbol-key {
+      height: 44px; border-radius: 8px; background: var(--paper-card); border: 1px solid var(--border-subtle);
+      font-size: 16px; display: flex; align-items: center; justify-content: center;
+      transition: background 140ms, border-color 140ms, transform 90ms;
+    }
+    .symbol-key:hover { background: var(--paper-card-hover); border-color: var(--border-strong); }
+    .symbol-key:active { transform: scale(0.95); }
+    .symbol-key.is-copied { background: var(--success-bg); border-color: var(--success); color: var(--success); font-size: 12px; font-weight: 700; }
+
+    /* 其他独立页签示意 */
+    .other-tab-stub {
+      margin: 28px 18px; padding: 18px 16px; border-radius: 11px;
+      background: var(--paper-card); border: 1px dashed var(--border-strong);
+      display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+    }
+    .other-tab-stub strong { font-size: 15px; }
+    .other-tab-stub p { margin: 0; font-size: 12.5px; color: var(--sub); line-height: 1.5; }
+
+    /* 空状态 */
+    .empty-state {
+      margin: 28px 12px; text-align: center; color: var(--sub); font-size: 13px;
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+    }
+    .link-btn { color: var(--accent); font-weight: 600; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+
+    /* 页内详情视图 */
+    .detail-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 14px 10px; gap: 8px; }
+    .detail-top { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+    .back-btn {
+      display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px;
+      border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--ink);
+      background: var(--paper-card); border: 1px solid var(--border-subtle);
+    }
+    .back-btn:hover { background: var(--paper-card-hover); }
+    .detail-meta { font-size: 11.5px; color: var(--sub); display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .detail-body {
+      flex: 1; min-height: 0; overflow: auto; padding: 11px 12px; border-radius: 9px;
+      background: var(--well); border: 1px solid var(--border-subtle);
+      font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; user-select: text;
+    }
+    .detail-body.is-mono { font-family: var(--font-mono); font-size: 12px; }
+    .detail-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
+
+    /* 更多菜单 */
+    .menu-popover {
+      position: absolute; z-index: 20; min-width: 156px; padding: 4px; border-radius: 9px;
+      background: var(--paper-card); border: 1px solid var(--border-strong);
+      box-shadow: 0 10px 26px rgba(0,0,0,.32); display: flex; flex-direction: column; gap: 1px;
+    }
+    .menu-item {
+      height: 30px; padding: 0 9px; border-radius: 6px; display: flex; align-items: center; gap: 7px;
+      font-size: 12.5px; text-align: left; color: var(--ink);
+    }
+    .menu-item:hover { background: var(--soft); }
+    .menu-item.is-danger { color: var(--danger); }
+    .menu-item.is-danger:hover { background: var(--danger-bg); }
+    .menu-sep { height: 1px; background: var(--border-subtle); margin: 3px 4px; }
+
+    /* 转存/新建弹窗 */
+    .overlay {
+      position: absolute; inset: 0; background: rgba(0, 0, 0, 0.42); z-index: 30;
+      display: grid; place-items: center; padding: 14px;
+    }
+    .drawer {
+      width: min(100%, 348px); max-height: 92%; background: var(--panel-top);
+      border: 1px solid var(--border-strong); border-radius: 11px;
+      display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 40px rgba(0,0,0,.45);
+    }
+    .drawer-header {
+      padding: 12px 14px 8px; display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .drawer-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; }
+    .drawer-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--sub); font-weight: 600; }
+    .field input, .field textarea, .field select {
+      font: inherit; font-weight: 400; font-size: 13px; color: var(--ink);
+      background: var(--field); border: 1px solid var(--field-line); border-radius: 7px; padding: 7px 9px;
+    }
+    .field textarea { resize: vertical; min-height: 82px; font-family: var(--font-mono); font-size: 12px; }
+    .drawer-actions {
+      padding: 10px 14px; border-top: 1px solid var(--border-subtle);
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+
+    /* 页脚 */
+    .widget-footer {
+      padding: 6px 14px 8px; font-size: 11px; color: var(--sub);
+      display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border-subtle); flex: 0 0 auto;
+    }
+    .widget-footer kbd {
+      font-family: var(--font-mono); font-size: 10px; padding: 1px 4px; border-radius: 4px;
+      border: 1px solid var(--border-strong); background: var(--well); color: var(--ink);
+    }
+    .footer-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--sub); opacity: .6; }
+
+    /* Toast */
+    .undo-toast {
+      position: absolute; left: 14px; right: 14px; bottom: 38px; z-index: 40;
+      padding: 8px 10px; border-radius: 8px; font-size: 12px;
+      background: var(--ink); color: var(--panel-solid);
+      display: flex; align-items: center; gap: 8px; box-shadow: 0 8px 20px rgba(0,0,0,.35);
+    }
+    .undo-toast span { flex: 1; }
+    .undo-toast .toast-act { color: var(--fill); font-weight: 700; white-space: nowrap; }
+    .widget-frame[data-theme="light"] .undo-toast .toast-act { color: #FFE34F; }
+
+    .widget-frame[data-size="360"] .widget-footer { display: none; }
+    .widget-frame[data-size="360"] .widget-header { padding: 7px 12px 4px; }
+    .widget-frame[data-size="360"] .tab-group { margin: 0 12px 6px; }
+  </style>
+</head>
+<body>
+  <header class="demo-bar">
+    <strong>桌面小贴士</strong>
+    <span class="demo-desc">方案 A 原型：11 个页签精简为 6 个（Alt+1 ~ Alt+6），剪贴板收纳 历史 / 常用 / 字符</span>
+    <div class="demo-controls">
+      <button class="demo-btn" id="btn-sim-copy">+ 模拟复制一条</button>
+      <button class="demo-btn is-warn" id="btn-sim-secret">模拟复制密码</button>
+      <button class="demo-btn" id="btn-theme">切换浅色</button>
+      <button class="demo-btn" id="btn-reset">重置示例</button>
+      <label>尺寸
+        <select id="sel-size" aria-label="窗口尺寸">
+          <option value="380">默认 · 380 宽</option>
+          <option value="360">最小 · 360 × 380</option>
+          <option value="950">宽屏 · 950 × 720</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="widget-frame" id="widget" data-theme="dark" data-size="380" aria-label="桌面小贴士方案 A 原型">
+      <!-- 顶栏 -->
+      <header class="widget-header">
+        <button class="current-panel" type="button" id="hdr-title">
+          <span id="hdr-icon"></span>
+          <span id="hdr-text">剪贴板</span>
+          <svg class="chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <span class="drag-space"></span>
+        <button class="icon-btn" id="hdr-search" title="聚焦搜索 (/)" aria-label="聚焦搜索"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
+        <button class="icon-btn is-active" title="置顶窗口" aria-label="置顶窗口"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
+        <button class="icon-btn" title="设置" aria-label="设置"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      </header>
+
+      <!-- 6 项主导航（Alt+1 ~ Alt+6 全覆盖，比原来 11 项宽裕近一倍） -->
+      <nav class="tab-group" id="main-nav" aria-label="小贴士功能"></nav>
+
+      <!-- 剪贴板内部二级切换 -->
+      <div class="sub-seg" id="sub-seg" role="tablist" aria-label="剪贴板视图"></div>
+
+      <!-- 主工作区 -->
+      <div class="workspace" id="workspace"></div>
+
+      <!-- 页脚 -->
+      <footer class="widget-footer" id="footer">
+        <kbd>Alt+Space</kbd><span>呼出/隐藏</span>
+        <span class="footer-sep"></span>
+        <span id="footer-hint">↑↓ 选择 · Enter 复制 · Space 预览</span>
+      </footer>
+
+      <!-- Toast -->
+      <div class="undo-toast" id="toast" role="status" hidden>
+        <span id="toast-text"></span>
+        <button class="toast-act" id="toast-act" type="button" hidden></button>
+      </div>
+
+      <!-- 更多菜单 -->
+      <div class="menu-popover" id="ctx-menu" hidden></div>
+
+      <!-- 转存 / 新建弹窗 -->
+      <div class="overlay" id="save-modal" hidden>
+        <form class="drawer" id="save-form" role="dialog" aria-modal="true" aria-label="保存到常用">
+          <header class="drawer-header">
+            <h2 id="save-title">转存到常用</h2>
+            <button type="button" class="icon-btn" id="save-close" aria-label="关闭">✕</button>
+          </header>
+          <div class="drawer-body">
+            <label class="field">类型
+              <select id="save-kind">
+                <option value="prompt">提示词</option>
+                <option value="command">常用指令</option>
+                <option value="path">路径</option>
+                <option value="bookmark">网址</option>
+              </select>
+            </label>
+            <label class="field">名称 / 标题
+              <input id="save-name" type="text" required placeholder="输入便于查找的名称">
+            </label>
+            <label class="field">内容（网址 / 路径 / 指令 / 正文）
+              <textarea id="save-content" rows="4" required placeholder="输入内容"></textarea>
+            </label>
+          </div>
+          <div class="drawer-actions">
+            <button type="button" class="btn-secondary" id="save-cancel">取消</button>
+            <button type="submit" class="btn-primary">保存</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const MAIN_TABS = [
+      { id: 'todo', title: '待办', key: 'Alt+1', desc: '独立保留：清单进度、快速录入、标签筛选与完成归档。',
+        icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>' },
+      { id: 'clipboard', title: '剪贴板', key: 'Alt+2', desc: '',
+        icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>' },
+      { id: 'launch', title: '启动', key: 'Alt+3', desc: '独立保留：本地项目一键启动、探测端口并打开浏览器。',
+        icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/></svg>' },
+      { id: 'reminder', title: '提醒', key: 'Alt+4', desc: '独立保留：按周/每月/一次的系统定时通知提醒。',
+        icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>' },
+      { id: 'git', title: 'Git', key: 'Alt+5', desc: '独立保留：仓库提交历史、工作树与代码差异查看。',
+        icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>' },
+      { id: 'usage', title: '用量', key: 'Alt+6', desc: '独立保留：AI 编程会话 Token 构成与 API 费用估算。',
+        icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m7 8-4 4 4 4"/><path d="m17 8 4 4-4 4"/><path d="m14 4-4 16"/></svg>' }
+    ];
+
+    const HISTORY_LABELS = { all: '全部', pinned: '已固定', text: '文本', url: '链接', path: '路径', code: '代码', color: '颜色' };
+    const SAVED_LABELS = { all: '全部', prompt: '提示词', command: '指令', path: '路径', bookmark: '网址' };
+
+    const SYMBOL_GROUPS = [
+      { name: '成对与标点', items: ['“”', '（）', '《》', '「」', '【】', '—', '…', '·', '、', '※', '§', '°'] },
+      { name: '箭头与标记', items: ['→', '←', '↑', '↓', '⇄', '↳', '✓', '✕', '★', '☆', '●', '○'] },
+      { name: '数学与逻辑', items: ['±', '×', '÷', '≈', '≠', '≤', '≥', '∞', '∑', '√', '⇒', '⇔'] }
+    ];
+
+    function initialHistory() {
+      const now = Date.now();
+      return [
+        { id: 'h1', kind: 'code', pinned: true, copyCount: 4, source: 'VS Code', updatedAt: now - 2 * 60_000, bucket: 'today',
+          content: 'git fetch origin && git pull --rebase origin dev' },
+        { id: 'h2', kind: 'url', pinned: false, copyCount: 2, source: 'Edge', updatedAt: now - 7 * 60_000, bucket: 'today',
+          content: 'https://github.com/ayangweb/EcoPaste' },
+        { id: 'h3', kind: 'color', pinned: false, copyCount: 1, source: 'Figma', updatedAt: now - 18 * 60_000, bucket: 'today',
+          content: '#F7C745' },
+        { id: 'h4', kind: 'path', pinned: false, copyCount: 3, source: '资源管理器', updatedAt: now - 42 * 60_000, bucket: 'today',
+          content: 'D:\\demo\\desktop-sticky-tips\\demo\\clipboard-preview.html' },
+        { id: 'h5', kind: 'text', pinned: false, copyCount: 1, source: '飞书', updatedAt: now - 2 * 3600_000, bucket: 'today',
+          content: '评审结论：方案 A 把 11 个页签压到 6 个，全部覆盖 Alt+1~6，剪贴板内通过「历史 / 常用 / 字符」分段切换。' },
+        { id: 'h6', kind: 'url', pinned: true, copyCount: 6, source: 'Edge', updatedAt: now - 28 * 3600_000, bucket: 'earlier',
+          content: 'https://github.com/p0deje/Maccy' }
+      ];
+    }
+
+    function initialSaved() {
+      return [
+        { id: 's1', type: 'prompt', pinned: true, title: '代码走查', category: '代码',
+          content: '请检查以下代码，优先指出可复现缺陷与边界条件，按影响从高到低列出。\n\n{{代码}}' },
+        { id: 's2', type: 'prompt', pinned: false, title: '中英互译', category: '翻译',
+          content: '将以下内容翻译为{{目标语言}}，保留段落、术语和 Markdown 格式。\n\n{{原文}}' },
+        { id: 's3', type: 'command', pinned: true, title: '同步并部署小贴士', category: '部署',
+          content: 'git fetch origin\ngit pull --rebase origin dev\npwsh -NoProfile -File .\\scripts\\rebuild-and-restart.ps1' },
+        { id: 's4', type: 'path', pinned: false, title: '桌面小贴士安装目录', category: '项目',
+          content: 'C:\\Users\\demo\\AppData\\Local\\桌面小贴士\\desktop-sticky-tips.exe' },
+        { id: 's5', type: 'bookmark', pinned: false, title: 'MDN Web 文档', category: '开发',
+          content: 'https://developer.mozilla.org/zh-CN/' },
+        { id: 's6', type: 'bookmark', pinned: false, title: 'Microsoft Learn', category: '文档',
+          content: 'https://learn.microsoft.com/zh-cn/' }
+      ];
+    }
+
+    const SIM_SAMPLES = [
+      { kind: 'code', source: 'PowerShell', content: 'npm.cmd run preview:offline' },
+      { kind: 'url', source: 'Edge', content: 'https://github.com/hluk/CopyQ' },
+      { kind: 'color', source: 'Edge', content: '#34D399' },
+      { kind: 'path', source: '资源管理器', content: 'D:\\demo\\desktop-sticky-tips\\app\\src\\App.vue' },
+      { kind: 'text', source: '记事本', content: '临时复制的一段会议纪要，需要的话点「转存到常用」永久保存。' }
+    ];
+
+    const state = {
+      mainTab: 'clipboard',
+      subTab: 'history', // history | saved | symbols
+      history: initialHistory(),
+      saved: initialSaved(),
+      recentSymbols: ['→', '“”', '✓'],
+      historyQuery: '',
+      historyFilter: 'all',
+      savedQuery: '',
+      savedFilter: 'all',
+      recording: true,
+      pinnedFolded: false,
+      selectedId: null,
+      detailId: null,
+      copiedKey: null,
+      openFillId: null,
+      fillValues: {},
+      menuItemId: null,
+      simIndex: 0,
+      scrollTop: 0
+    };
+
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const widget = $('#widget');
+    const workspace = $('#workspace');
+    const ctxMenu = $('#ctx-menu');
+    const toast = $('#toast');
+    let toastTimer = null;
+    let copyTimer = null;
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function relTime(ts) {
+      const min = Math.floor(Math.max(0, Date.now() - ts) / 60_000);
+      if (min < 1) return '刚刚';
+      if (min < 60) return `${min} 分钟前`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr} 小时前`;
+      return `${Math.floor(hr / 24)} 天前`;
+    }
+    function hostOf(url) { try { return new URL(url).hostname; } catch { return '网址'; } }
+    function varsOf(text) {
+      const set = new Set();
+      for (const m of text.matchAll(/\{\{\s*([^{}\n]+?)\s*\}\}/gu)) set.add(m[1].trim());
+      return [...set];
+    }
+
+    function showToast(text, actionLabel = '', actionFn = null) {
+      clearTimeout(toastTimer);
+      $('#toast-text').textContent = text;
+      const btn = $('#toast-act');
+      btn.hidden = !actionFn;
+      btn.textContent = actionLabel;
+      btn.onclick = () => { if (actionFn) actionFn(); toast.hidden = true; };
+      toast.hidden = false;
+      toastTimer = setTimeout(() => { toast.hidden = true; }, actionFn ? 5000 : 2600);
+    }
+
+    function closeMenu() { ctxMenu.hidden = true; state.menuItemId = null; }
+
+    async function writeClip(text, key, msg = '已复制') {
+      try { if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text); } catch { /* 离线降级 */ }
+      state.copiedKey = key;
+      clearTimeout(copyTimer);
+      render();
+      showToast(msg);
+      copyTimer = setTimeout(() => {
+        if (state.copiedKey === key) { state.copiedKey = null; render(); }
+      }, 1300);
+    }
+
+    function filteredHistory() {
+      const q = state.historyQuery.trim().toLowerCase();
+      return state.history.filter(item => {
+        if (state.historyFilter === 'pinned' && !item.pinned) return false;
+        if (['text', 'url', 'path', 'code', 'color'].includes(state.historyFilter) && item.kind !== state.historyFilter) return false;
+        return !q || item.content.toLowerCase().includes(q) || item.source.toLowerCase().includes(q);
+      }).sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
+    function filteredSaved() {
+      const q = state.savedQuery.trim().toLowerCase();
+      return state.saved.filter(item => {
+        if (state.savedFilter !== 'all' && item.type !== state.savedFilter) return false;
+        return !q || item.title.toLowerCase().includes(q) || item.content.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+      }).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    }
+
+    function openSaveModal(defaults = {}) {
+      $('#save-kind').value = defaults.type || 'prompt';
+      $('#save-name').value = defaults.title || '';
+      $('#save-content').value = defaults.content || '';
+      updateSaveTitle(Boolean(defaults.fromHistory));
+      $('#save-modal').hidden = false;
+      $('#save-name').focus();
+    }
+    function updateSaveTitle(fromHistory = true) {
+      const name = SAVED_LABELS[$('#save-kind').value] || '常用';
+      $('#save-title').textContent = fromHistory ? `转存为${name}` : `新建${name}`;
+    }
+
+    function renderChrome() {
+      const tabIdx = MAIN_TABS.findIndex(t => t.id === state.mainTab);
+      const tab = MAIN_TABS[tabIdx];
+      $('#hdr-icon').innerHTML = tab.icon;
+      $('#hdr-text').textContent = tab.title;
+
+      const nav = $('#main-nav');
+      nav.style.setProperty('--tab-idx', tabIdx);
+      nav.innerHTML = `<div class="tab-pill" aria-hidden="true"></div>` +
+        MAIN_TABS.map(t => `<button class="tab-btn ${t.id === state.mainTab ? 'is-active' : ''}" type="button" data-main="${t.id}" title="${t.title} (${t.key})" aria-label="${t.title}">${t.icon}</button>`).join('');
+      nav.querySelectorAll('[data-main]').forEach(btn => {
+        btn.onclick = () => { state.mainTab = btn.dataset.main; state.detailId = null; closeMenu(); render(); };
+      });
+
+      const seg = $('#sub-seg');
+      seg.hidden = state.mainTab !== 'clipboard';
+      if (!seg.hidden) {
+        seg.innerHTML = [
+          ['history', '历史', state.history.length],
+          ['saved', '常用', state.saved.length],
+          ['symbols', '字符', '']
+        ].map(([id, label, count]) =>
+          `<button class="sub-btn ${state.subTab === id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${state.subTab === id}" data-sub="${id}">${label}${count !== '' ? `<span class="sub-count">${count}</span>` : ''}</button>`
+        ).join('');
+        seg.querySelectorAll('[data-sub]').forEach(btn => {
+          btn.onclick = () => { state.subTab = btn.dataset.sub; state.detailId = null; closeMenu(); render(); };
+        });
+      }
+
+      const hint = $('#footer-hint');
+      if (state.mainTab !== 'clipboard') hint.textContent = `原页签独立保留（${tab.key}）`;
+      else if (state.subTab === 'history') hint.textContent = '↑↓ 选择 · Enter 复制 · Space 预览';
+      else if (state.subTab === 'saved') hint.textContent = '点标题复制 · 提示词支持行内填变量';
+      else hint.textContent = '单击字符立即复制，成对符号一键取走';
+    }
+
+    function renderHistoryCard(item, idx) {
+      const isMono = item.kind === 'code' || item.kind === 'path';
+      const isCopied = state.copiedKey === item.id;
+      const preview = item.kind === 'color'
+        ? `<span class="color-inline"><span class="swatch" style="background:${esc(item.content)}"></span>${esc(item.content)}</span>`
+        : esc(item.content);
+      const chipLabel = item.kind === 'url' ? hostOf(item.content) : HISTORY_LABELS[item.kind];
+      return `
+        <article class="clip-card ${isCopied ? 'is-copied' : ''} ${state.selectedId === item.id ? 'is-selected' : ''}" data-hid="${item.id}">
+          <button class="clip-main" type="button" data-action="copy">
+            <div class="clip-text ${isMono ? 'is-mono' : ''}">${preview}</div>
+            <div class="clip-meta">
+              ${isCopied ? `<span class="copied-tag">✓ 已复制</span>` : `<span class="kind-chip ${item.kind}">${esc(chipLabel)}</span>`}
+              ${idx < 9 ? `<span class="index-key">${idx + 1}</span>` : ''}
+              <span>${relTime(item.updatedAt)}</span>
+              <span>· ${esc(item.source)}</span>
+              ${item.copyCount > 1 ? `<span class="repeat-badge">×${item.copyCount}</span>` : ''}
+            </div>
+          </button>
+          <div class="clip-actions">
+            <button class="clip-act ${item.pinned ? 'is-pinned' : ''}" type="button" data-action="pin" title="${item.pinned ? '取消固定' : '固定'}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="${item.pinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            </button>
+            <button class="clip-act" type="button" data-action="detail" title="展开全文 (Space)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m15 3 6 6"/><path d="M9 21 3 15"/><path d="M21 3v6h-6"/><path d="M3 21v-6h6"/></svg>
+            </button>
+            <button class="clip-act" type="button" data-action="more" title="更多操作">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+            </button>
+          </div>
+        </article>`;
+    }
+
+    function renderHistoryView() {
+      if (state.detailId) {
+        const item = state.history.find(x => x.id === state.detailId);
+        if (item) {
+          const lines = item.content.split('\n').length;
+          const isMono = item.kind !== 'text';
+          const targetType = item.kind === 'url' ? 'bookmark' : item.kind === 'path' ? 'path' : item.kind === 'code' ? 'command' : 'prompt';
+          workspace.innerHTML = `
+            <section class="detail-pane">
+              <div class="detail-top">
+                <button class="back-btn" id="detail-back" type="button">← 返回历史</button>
+                <span class="kind-chip ${item.kind}">${HISTORY_LABELS[item.kind]}</span>
+              </div>
+              <div class="detail-meta"><span>来源：${esc(item.source)}</span><span>· ${relTime(item.updatedAt)}</span><span>· ${item.content.length} 字符 / ${lines} 行</span></div>
+              <div class="detail-body ${isMono ? 'is-mono' : ''}">${esc(item.content)}</div>
+              <div class="detail-actions">
+                <button class="btn-primary" id="detail-copy" type="button">复制全文</button>
+                <button class="btn-secondary" id="detail-save" type="button">转存为${SAVED_LABELS[targetType]}</button>
+              </div>
+            </section>`;
+          $('#detail-back').onclick = () => { state.detailId = null; render(); };
+          $('#detail-copy').onclick = () => { item.copyCount++; item.updatedAt = Date.now(); writeClip(item.content, item.id, '已复制全文'); };
+          $('#detail-save').onclick = () => openSaveModal({ type: targetType, title: item.kind === 'url' ? hostOf(item.content) : '', content: item.content, fromHistory: true });
+          return;
+        }
+        state.detailId = null;
+      }
+
+      const list = filteredHistory();
+      const pinned = list.filter(x => x.pinned);
+      const today = list.filter(x => !x.pinned && x.bucket === 'today');
+      const earlier = list.filter(x => !x.pinned && x.bucket === 'earlier');
+      let idx = 0;
+
+      const pills = ['all', 'pinned', 'text', 'url', 'path', 'code'].map(k =>
+        `<button type="button" class="filter-pill ${state.historyFilter === k ? 'is-active' : ''}" data-hf="${k}">${HISTORY_LABELS[k]}</button>`
+      ).join('');
+
+      let body = '';
+      if (!list.length) {
+        body = `<div class="empty-state"><span>${state.historyQuery || state.historyFilter !== 'all' ? '没有匹配的记录' : '暂无剪贴板历史'}</span>${state.historyQuery || state.historyFilter !== 'all' ? '<button class="link-btn" id="hf-reset">清除筛选</button>' : ''}</div>`;
+      } else {
+        if (pinned.length) {
+          body += `<div><button class="group-head ${state.pinnedFolded ? 'is-folded' : ''}" id="fold-pin" type="button"><span>已固定</span><span class="count">${pinned.length}</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>${state.pinnedFolded ? '' : `<div class="card-list">${pinned.map(it => renderHistoryCard(it, idx++)).join('')}</div>`}</div>`;
+        }
+        if (today.length) body += `<div><div class="group-head"><span>今天</span><span class="count">${today.length}</span></div><div class="card-list">${today.map(it => renderHistoryCard(it, idx++)).join('')}</div></div>`;
+        if (earlier.length) body += `<div><div class="group-head"><span>更早</span><span class="count">${earlier.length}</span></div><div class="card-list">${earlier.map(it => renderHistoryCard(it, idx++)).join('')}</div></div>`;
+      }
+
+      const keepFocus = document.activeElement?.id === 'search-input';
+      const caret = keepFocus ? document.activeElement.selectionStart : null;
+
+      workspace.innerHTML = `
+        <section class="pane">
+          <div class="widget-toolbar">
+            <div class="input-row">
+              <label class="search-box">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="search-input" type="search" value="${esc(state.historyQuery)}" placeholder="搜索剪贴板历史或来源…">
+                ${state.historyQuery ? `<button class="clear-search" id="clear-q" type="button" aria-label="清空">✕</button>` : ''}
+              </label>
+              <button class="record-toggle ${state.recording ? '' : 'is-paused'}" id="toggle-rec" type="button">
+                <span class="record-dot"></span>${state.recording ? '记录中' : '已暂停'}
+              </button>
+            </div>
+            <div class="filter-row">
+              <div class="pills">${pills}</div>
+              <button class="clear-btn" id="clear-unpinned" type="button">清空</button>
+            </div>
+          </div>
+          ${!state.recording ? `<div class="status-banner"><span>已暂停记录新的剪贴板内容</span><button type="button" id="banner-resume">恢复</button></div>` : ''}
+          <div class="widget-body" id="scroll-body">${body}</div>
+        </section>`;
+
+      const inp = $('#search-input');
+      inp.oninput = e => { state.historyQuery = e.target.value; render(); };
+      if (keepFocus) { inp.focus(); if (caret !== null) inp.setSelectionRange(caret, caret); }
+      $('#clear-q')?.addEventListener('click', () => { state.historyQuery = ''; render(); $('#search-input')?.focus(); });
+      $('#toggle-rec').onclick = () => { state.recording = !state.recording; render(); showToast(state.recording ? '已恢复记录' : '已暂停记录'); };
+      $('#banner-resume')?.addEventListener('click', () => { state.recording = true; render(); });
+      $('#hf-reset')?.addEventListener('click', () => { state.historyQuery = ''; state.historyFilter = 'all'; render(); });
+      $('#fold-pin')?.addEventListener('click', () => { state.pinnedFolded = !state.pinnedFolded; render(); });
+      $('#clear-unpinned').onclick = () => {
+        const removed = state.history.filter(x => !x.pinned);
+        if (!removed.length) { showToast('没有可清空的未固定记录'); return; }
+        const backup = [...state.history];
+        state.history = state.history.filter(x => x.pinned);
+        render();
+        showToast(`已清空 ${removed.length} 条未固定记录`, '撤销', () => { state.history = backup; render(); });
+      };
+      workspace.querySelectorAll('[data-hf]').forEach(btn => { btn.onclick = () => { state.historyFilter = btn.dataset.hf; render(); }; });
+      workspace.querySelectorAll('[data-hid]').forEach(card => {
+        const item = state.history.find(x => x.id === card.dataset.hid);
+        card.querySelector('[data-action="copy"]').onclick = () => {
+          item.copyCount += 1; item.updatedAt = Date.now(); item.bucket = 'today';
+          writeClip(item.content, item.id, '已复制并置顶');
+        };
+        card.querySelector('[data-action="pin"]').onclick = e => { e.stopPropagation(); item.pinned = !item.pinned; render(); };
+        card.querySelector('[data-action="detail"]').onclick = e => { e.stopPropagation(); state.detailId = item.id; render(); };
+        card.querySelector('[data-action="more"]').onclick = e => { e.stopPropagation(); openHistoryMenu(e.currentTarget, item); };
+      });
+    }
+
+    function openHistoryMenu(anchor, item) {
+      if (state.menuItemId === item.id && !ctxMenu.hidden) { closeMenu(); return; }
+      state.menuItemId = item.id;
+      const targetType = item.kind === 'url' ? 'bookmark' : item.kind === 'path' ? 'path' : item.kind === 'code' ? 'command' : 'prompt';
+      ctxMenu.innerHTML = `
+        <button class="menu-item" type="button" data-m="detail">展开全文</button>
+        <button class="menu-item" type="button" data-m="plain">复制为纯文本</button>
+        <button class="menu-item" type="button" data-m="save">转存为${SAVED_LABELS[targetType]}…</button>
+        <div class="menu-sep"></div>
+        <button class="menu-item is-danger" type="button" data-m="delete">删除此条</button>`;
+      ctxMenu.hidden = false;
+      const wRect = widget.getBoundingClientRect(), aRect = anchor.getBoundingClientRect();
+      ctxMenu.style.top = `${Math.min(wRect.height - ctxMenu.offsetHeight - 10, aRect.bottom - wRect.top + 4)}px`;
+      ctxMenu.style.left = `${Math.max(8, Math.min(wRect.width - ctxMenu.offsetWidth - 8, aRect.right - wRect.left - ctxMenu.offsetWidth))}px`;
+      ctxMenu.querySelector('[data-m="detail"]').onclick = () => { state.detailId = item.id; render(); };
+      ctxMenu.querySelector('[data-m="plain"]').onclick = () => { closeMenu(); writeClip(item.content, item.id, '已复制为纯文本'); };
+      ctxMenu.querySelector('[data-m="save"]').onclick = () => {
+        closeMenu();
+        openSaveModal({ type: targetType, title: item.kind === 'url' ? hostOf(item.content) : item.kind === 'path' ? item.content.split(/[\\/]/).pop() : '', content: item.content, fromHistory: true });
+      };
+      ctxMenu.querySelector('[data-m="delete"]').onclick = () => {
+        closeMenu();
+        const idx = state.history.findIndex(x => x.id === item.id);
+        const removed = state.history.splice(idx, 1)[0];
+        render();
+        showToast('已删除 1 条记录', '撤销', () => { state.history.splice(idx, 0, removed); render(); });
+      };
+    }
+
+    function renderSavedCard(item) {
+      const isCopied = state.copiedKey === item.id;
+      const vars = item.type === 'prompt' ? varsOf(item.content) : [];
+      const isOpenFill = state.openFillId === item.id;
+      let extra = '';
+
+      if (item.type === 'command') {
+        const lines = item.content.split('\n').filter(l => l.trim());
+        extra = `<div class="cmd-lines">${lines.map((line, i) =>
+          `<button class="cmd-line" type="button" data-copy-line="${esc(line)}" data-lid="${item.id}:${i}"><span class="ln">${i + 1}</span><code>${esc(line)}</code></button>`
+        ).join('')}</div>`;
+      } else if (isOpenFill) {
+        const vals = state.fillValues[item.id] || {};
+        const preview = esc(item.content).replace(/\{\{\s*([^{}\n]+?)\s*\}\}/gu, (_, k) => {
+          const v = vals[k.trim()];
+          return v ? `<mark>${esc(v)}</mark>` : `<mark>{{${esc(k.trim())}}}</mark>`;
+        });
+        extra = `<div class="inline-fill">
+          ${vars.map(v => `<label>${esc(v)}<input data-var="${esc(v)}" value="${esc(vals[v] || '')}" placeholder="输入${esc(v)}"></label>`).join('')}
+          <div class="inline-preview">${preview}</div>
+          <div style="display:flex;gap:6px;justify-content:flex-end">
+            <button class="btn-secondary" type="button" data-close-fill style="height:28px;font-size:12px">收起</button>
+            <button class="btn-primary" type="button" data-copy-filled style="height:28px;font-size:12px">复制填写结果</button>
+          </div>
+        </div>`;
+      }
+
+      const rightBtn = item.type === 'command'
+        ? `<button class="clip-act is-text" type="button" data-sact="copy">全部</button>`
+        : item.type === 'bookmark'
+          ? `<button class="clip-act" type="button" data-sact="open" title="在浏览器中打开">↗</button>`
+          : item.type === 'path'
+            ? `<button class="clip-act" type="button" data-sact="locate" title="在资源管理器定位">📁</button>`
+            : vars.length
+              ? `<button class="clip-act is-text" type="button" data-sact="fill">${isOpenFill ? '收起' : '填变量'}</button>`
+              : '';
+
+      return `
+        <article class="clip-card ${isCopied ? 'is-copied' : ''}" data-sid="${item.id}">
+          <button class="clip-main" type="button" data-sact="copy">
+            <div class="entry-title">${esc(item.title)}</div>
+            ${item.type !== 'command' ? `<div class="clip-text is-sub ${item.type === 'path' ? 'is-mono' : ''}">${esc(item.content)}</div>` : ''}
+            <div class="clip-meta">
+              ${isCopied ? `<span class="copied-tag">✓ 已复制</span>` : `<span class="kind-chip ${item.type}">${SAVED_LABELS[item.type]}</span>`}
+              <span>${esc(item.category || '未分类')}</span>
+              ${item.pinned ? `<span class="repeat-badge">已置顶</span>` : ''}
+            </div>
+          </button>
+          <div class="clip-actions">
+            ${rightBtn}
+            <button class="clip-act ${item.pinned ? 'is-pinned' : ''}" type="button" data-sact="pin" title="置顶">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="${item.pinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            </button>
+          </div>
+          ${extra}
+        </article>`;
+    }
+
+    function renderSavedView() {
+      const list = filteredSaved();
+      const pills = ['all', 'prompt', 'command', 'path', 'bookmark'].map(k =>
+        `<button type="button" class="filter-pill ${state.savedFilter === k ? 'is-active' : ''}" data-sf="${k}">${SAVED_LABELS[k]}</button>`
+      ).join('');
+      const keepFocus = document.activeElement?.id === 'search-input';
+      const caret = keepFocus ? document.activeElement.selectionStart : null;
+
+      workspace.innerHTML = `
+        <section class="pane">
+          <div class="widget-toolbar">
+            <div class="input-row">
+              <label class="search-box">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="search-input" type="search" value="${esc(state.savedQuery)}" placeholder="搜索提示词、指令、路径或网址…">
+              </label>
+              <button class="btn-primary" id="btn-new-saved" type="button">新建</button>
+            </div>
+            <div class="filter-row"><div class="pills">${pills}</div></div>
+          </div>
+          <div class="widget-body" id="scroll-body">
+            ${list.length ? `<div class="card-list">${list.map(renderSavedCard).join('')}</div>`
+              : `<div class="empty-state"><span>没有匹配的常用项</span><button class="link-btn" id="sf-reset">清除筛选</button></div>`}
+          </div>
+        </section>`;
+
+      const inp = $('#search-input');
+      inp.oninput = e => { state.savedQuery = e.target.value; render(); };
+      if (keepFocus) { inp.focus(); if (caret !== null) inp.setSelectionRange(caret, caret); }
+      $('#btn-new-saved').onclick = () => openSaveModal({ type: state.savedFilter === 'all' ? 'prompt' : state.savedFilter, fromHistory: false });
+      $('#sf-reset')?.addEventListener('click', () => { state.savedQuery = ''; state.savedFilter = 'all'; render(); });
+      workspace.querySelectorAll('[data-sf]').forEach(btn => { btn.onclick = () => { state.savedFilter = btn.dataset.sf; render(); }; });
+      workspace.querySelectorAll('[data-sid]').forEach(card => {
+        const item = state.saved.find(x => x.id === card.dataset.sid);
+        card.querySelectorAll('[data-sact="copy"]').forEach(b => { b.onclick = () => writeClip(item.content, item.id, `已复制「${item.title}」`); });
+        card.querySelector('[data-sact="pin"]').onclick = () => { item.pinned = !item.pinned; render(); };
+        card.querySelector('[data-sact="fill"]')?.addEventListener('click', () => { state.openFillId = state.openFillId === item.id ? null : item.id; render(); });
+        card.querySelector('[data-sact="open"]')?.addEventListener('click', () => showToast(`已模拟在浏览器打开 ${hostOf(item.content)}`));
+        card.querySelector('[data-sact="locate"]')?.addEventListener('click', () => showToast('已模拟在资源管理器中定位文件'));
+        card.querySelectorAll('[data-copy-line]').forEach(b => { b.onclick = () => writeClip(b.dataset.copyLine, b.dataset.lid, '已复制单行指令'); });
+        card.querySelectorAll('[data-var]').forEach(input => {
+          input.oninput = () => {
+            state.fillValues[item.id] ??= {};
+            state.fillValues[item.id][input.dataset.var] = input.value;
+            const prev = card.querySelector('.inline-preview');
+            if (prev) prev.innerHTML = esc(item.content).replace(/\{\{\s*([^{}\n]+?)\s*\}\}/gu, (_, k) => {
+              const v = state.fillValues[item.id][k.trim()];
+              return v ? `<mark>${esc(v)}</mark>` : `<mark>{{${esc(k.trim())}}}</mark>`;
+            });
+          };
+        });
+        card.querySelector('[data-close-fill]')?.addEventListener('click', () => { state.openFillId = null; render(); });
+        card.querySelector('[data-copy-filled]')?.addEventListener('click', () => {
+          const vals = state.fillValues[item.id] || {};
+          const filled = item.content.replace(/\{\{\s*([^{}\n]+?)\s*\}\}/gu, (t, k) => vals[k.trim()] || t);
+          writeClip(filled, item.id, '已复制填写后的提示词');
+        });
+      });
+    }
+
+    function renderSymbolsView() {
+      const recentHtml = state.recentSymbols.length ? `
+        <div>
+          <div class="group-head"><span>最近使用</span><span class="count">${state.recentSymbols.length}</span></div>
+          <div class="symbol-grid">${state.recentSymbols.map(s => `<button class="symbol-key ${state.copiedKey === 'sym:' + s ? 'is-copied' : ''}" type="button" data-sym="${esc(s)}">${state.copiedKey === 'sym:' + s ? '已复制' : esc(s)}</button>`).join('')}</div>
+        </div>` : '';
+      const groupsHtml = SYMBOL_GROUPS.map(g => `
+        <div>
+          <div class="group-head"><span>${g.name}</span><span class="count">${g.items.length}</span></div>
+          <div class="symbol-grid">${g.items.map(s => `<button class="symbol-key ${state.copiedKey === 'sym:' + s ? 'is-copied' : ''}" type="button" data-sym="${esc(s)}">${state.copiedKey === 'sym:' + s ? '已复制' : esc(s)}</button>`).join('')}</div>
+        </div>`).join('');
+      workspace.innerHTML = `<section class="pane"><div class="widget-body" style="padding-top:4px">${recentHtml}${groupsHtml}</div></section>`;
+      workspace.querySelectorAll('[data-sym]').forEach(btn => {
+        btn.onclick = () => {
+          const s = btn.dataset.sym;
+          state.recentSymbols = [s, ...state.recentSymbols.filter(x => x !== s)].slice(0, 6);
+          writeClip(s, 'sym:' + s, `已复制字符 ${s}`);
+        };
+      });
+    }
+
+    function render() {
+      closeMenu();
+      renderChrome();
+      if (state.mainTab !== 'clipboard') {
+        const tab = MAIN_TABS.find(t => t.id === state.mainTab);
+        workspace.innerHTML = `<div class="other-tab-stub"><strong>${tab.title}（${tab.key}）</strong><p>${tab.desc}</p><button class="btn-secondary" id="back-clip" type="button">返回剪贴板</button></div>`;
+        $('#back-clip').onclick = () => { state.mainTab = 'clipboard'; render(); };
+        return;
+      }
+      if (state.subTab === 'history') renderHistoryView();
+      else if (state.subTab === 'saved') renderSavedView();
+      else renderSymbolsView();
+    }
+
+    // 弹窗交互
+    $('#save-kind').onchange = () => updateSaveTitle(true);
+    $('#save-close').onclick = $('#save-cancel').onclick = () => { $('#save-modal').hidden = true; };
+    $('#save-modal').onclick = e => { if (e.target.id === 'save-modal') $('#save-modal').hidden = true; };
+    $('#save-form').onsubmit = e => {
+      e.preventDefault();
+      const type = $('#save-kind').value;
+      const title = $('#save-name').value.trim();
+      const content = $('#save-content').value.trim();
+      if (!title || !content) return;
+      state.saved.unshift({ id: 's-' + Date.now(), type, title, content, category: '未分类', pinned: false });
+      $('#save-modal').hidden = true;
+      render();
+      showToast(`已保存到「常用 · ${SAVED_LABELS[type]}」`, '去查看', () => {
+        state.mainTab = 'clipboard'; state.subTab = 'saved'; state.savedFilter = type; render();
+      });
+    };
+
+    document.addEventListener('click', e => { if (!ctxMenu.hidden && !ctxMenu.contains(e.target)) closeMenu(); });
+    $('#hdr-search').onclick = () => {
+      state.mainTab = 'clipboard';
+      if (state.subTab === 'symbols') state.subTab = 'history';
+      state.detailId = null; render();
+      $('#search-input')?.focus();
+    };
+
+    // 键盘快捷键
+    document.addEventListener('keydown', e => {
+      if (!$('#save-modal').hidden) { if (e.key === 'Escape') $('#save-modal').hidden = true; return; }
+      if (e.altKey && e.key >= '1' && e.key <= '6') {
+        e.preventDefault();
+        state.mainTab = MAIN_TABS[Number(e.key) - 1].id;
+        state.detailId = null; render(); return;
+      }
+      if (state.detailId && e.key === 'Escape') { state.detailId = null; render(); return; }
+      const inInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+      if (e.key === '/' && !inInput && state.mainTab === 'clipboard' && state.subTab !== 'symbols') {
+        e.preventDefault(); $('#search-input')?.focus(); return;
+      }
+      if (state.mainTab !== 'clipboard' || state.subTab !== 'history' || inInput) return;
+      const visible = filteredHistory().filter(it => !(state.pinnedFolded && it.pinned));
+      if (!visible.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const cur = visible.findIndex(x => x.id === state.selectedId);
+        state.selectedId = visible[e.key === 'ArrowDown' ? (cur + 1) % visible.length : (cur <= 0 ? visible.length - 1 : cur - 1)].id;
+        render();
+      } else if (e.key === 'Enter' && state.selectedId) {
+        const it = visible.find(x => x.id === state.selectedId);
+        if (it) { it.copyCount++; it.updatedAt = Date.now(); writeClip(it.content, it.id, '已复制并置顶'); }
+      } else if (e.key === ' ' && state.selectedId) {
+        e.preventDefault(); state.detailId = state.selectedId; render();
+      }
+    });
+
+    // 外框模拟器
+    $('#btn-theme').onclick = e => {
+      const dark = widget.dataset.theme === 'dark';
+      widget.dataset.theme = dark ? 'light' : 'dark';
+      e.currentTarget.textContent = dark ? '切换深色' : '切换浅色';
+    };
+    $('#sel-size').onchange = e => { widget.dataset.size = e.target.value; };
+    $('#btn-sim-copy').onclick = () => {
+      if (!state.recording) { showToast('已暂停记录，不会写入新内容'); return; }
+      const sample = SIM_SAMPLES[state.simIndex++ % SIM_SAMPLES.length];
+      const existing = state.history.find(x => x.content === sample.content);
+      if (existing) { existing.copyCount++; existing.updatedAt = Date.now(); existing.bucket = 'today'; showToast('重复内容已去重并上浮'); }
+      else { state.history.unshift({ id: 'h-' + Date.now(), ...sample, pinned: false, copyCount: 1, updatedAt: Date.now(), bucket: 'today' }); showToast(`已捕获来自 ${sample.source} 的新记录`); }
+      state.mainTab = 'clipboard'; state.subTab = 'history'; render();
+    };
+    $('#btn-sim-secret').onclick = () => showToast('已跳过疑似密码/密钥内容（未写入历史）');
+    $('#btn-reset').onclick = () => {
+      state.mainTab = 'clipboard'; state.subTab = 'history';
+      state.history = initialHistory(); state.saved = initialSaved();
+      state.historyQuery = ''; state.historyFilter = 'all';
+      state.savedQuery = ''; state.savedFilter = 'all';
+      state.recording = true; state.detailId = null; state.selectedId = null; state.openFillId = null;
+      render(); showToast('已重置示例数据');
+    };
+
+    render();
+  </script>
+</body>
+</html>
