@@ -19,6 +19,7 @@ type EditorDraft = {
   id?: string
   title: string
   note: string
+  tags: string[]
   color: PriorityColor
   repeat: TodoRepeatRule
   alarmEnabled: boolean
@@ -55,6 +56,11 @@ const editValue = ref('')
 const settling = ref(new Set<string>())
 const editor = ref<EditorDraft | null>(null)
 const editorError = ref('')
+const editorTag = ref('')
+const editorTagInput = ref<HTMLInputElement | null>(null)
+const editorClose = ref<HTMLButtonElement | null>(null)
+const editorSave = ref<HTMLButtonElement | null>(null)
+let editorTrigger: HTMLElement | null = null
 
 const list = ref<{ $el: HTMLElement } | null>(null)
 const queryInput = ref<HTMLInputElement | null>(null)
@@ -91,7 +97,9 @@ onBeforeUnmount(() => {
 
 const done = computed(() => props.items.filter(item => item.completed).length)
 const tags = computed(() => unique(props.items.flatMap(item => item.tags)))
-const options = computed(() => unique([...tags.value, ...presetTags.value]).filter(name => name.toLowerCase().includes(tagQuery.value.toLowerCase())))
+const availableTags = computed(() => unique([...tags.value, ...presetTags.value]))
+const options = computed(() => matchingTags(tagQuery.value))
+const editorOptions = computed(() => unique([...(editor.value?.tags ?? []), ...matchingTags(editorTag.value)]))
 const priority: Record<string, number> = { red: 0, amber: 1, blue: 2, green: 3, purple: 4 }
 
 const matching = computed(() => props.items.filter(item => {
@@ -131,6 +139,10 @@ useSorting(computed(() => list.value?.$el ?? null), (from, to) => {
   if (sort.value === 'manual') moveItem(props.items, active.value, from, to)
 })
 
+function initialTags(extra: string[] = []) {
+  return unique([...presetTags.value, ...extra, ...(tag.value ? [tag.value] : [])])
+}
+
 function add() {
   const parsed = parseTodo(draft.value)
   if (!parsed.title) return
@@ -139,7 +151,7 @@ function add() {
     id: crypto.randomUUID(),
     title: parsed.title,
     note: '',
-    tags: unique([...presetTags.value, ...parsed.tags, ...(tag.value ? [tag.value] : [])]),
+    tags: initialTags(parsed.tags),
     color: presetColor.value,
     completed: false,
     pinned: false,
@@ -210,11 +222,23 @@ function setQuickFilter(mode: QuickFilter) {
   quickFilter.value = quickFilter.value === mode && mode !== 'all' ? 'all' : mode
 }
 
+function tagName(input: string) {
+  return input.trim().replace(/^[#＃]+/u, '').trim()
+}
+
+function matchingTags(input: string) {
+  const query = tagName(input).toLowerCase()
+  return availableTags.value.filter(name => name.toLowerCase().includes(query))
+}
+
+function toggleTag(selected: string[], name: string) {
+  return selected.includes(name) ? selected.filter(value => value !== name) : [...selected, name]
+}
+
 function setTags(name: string, target = picker.value) {
-  name = name.trim().replace(/^[#＃]+/u, '')
+  name = tagName(name)
   if (!name) return
-  const selected = target?.tags ?? presetTags.value
-  const next = selected.includes(name) ? selected.filter(value => value !== name) : [...selected, name]
+  const next = toggleTag(target?.tags ?? presetTags.value, name)
   if (target) { target.tags = next; target.updatedAt = Date.now() } else presetTags.value = next
   if (tag.value && !tags.value.includes(tag.value)) tag.value = ''
   tagQuery.value = ''
@@ -233,7 +257,7 @@ function finishEdit(item: TodoItem, commit: boolean) {
   editing.value = ''
 }
 
-/* ===== 居中编辑框（备注 + 周期规则 + 节假日/调休/农历 + 可选系统提醒） ===== */
+/* ===== 待办详情编辑框 ===== */
 const freqOptions: { value: RepeatFreq, label: string }[] = [
   { value: 'none', label: '不重复' },
   { value: 'daily', label: '按天' },
@@ -244,13 +268,16 @@ const freqOptions: { value: RepeatFreq, label: string }[] = [
 ]
 
 function openEditor(item?: TodoItem) {
+  editorTrigger = document.activeElement as HTMLElement
   editorError.value = ''
+  editorTag.value = ''
   // 新建弹窗默认「不重复 + 关闭提醒」，用户只填标题即可保存
   editor.value = item
     ? {
         id: item.id,
         title: item.title,
         note: item.note ?? '',
+        tags: [...item.tags],
         color: item.color,
         repeat: cloneRepeatRule(item.repeat),
         alarmEnabled: Boolean(item.alarm?.enabled),
@@ -260,18 +287,50 @@ function openEditor(item?: TodoItem) {
     : {
         title: '',
         note: '',
+        tags: initialTags(),
         color: presetColor.value,
         repeat: defaultRepeatRule(),
         alarmEnabled: false,
         alarmTime: '09:00',
         onceDate: todayDate(clock.value),
       }
-  void nextTick(() => document.querySelector<HTMLInputElement>('.todo-editor input')?.focus())
 }
 
 function closeEditor() {
   editor.value = null
   editorError.value = ''
+  void nextTick(() => {
+    const trigger = editorTrigger?.isConnected ? editorTrigger : entry.value
+    trigger?.focus({ preventScroll: true })
+    editorTrigger = null
+  })
+}
+
+function addEditorTag() {
+  const form = editor.value
+  const name = tagName(editorTag.value)
+  if (!form || !name) return
+  if (!form.tags.includes(name)) form.tags.push(name)
+  editorTag.value = ''
+  editorTagInput.value?.focus()
+}
+
+async function toggleEditorTag(name: string, event: MouseEvent) {
+  const form = editor.value
+  if (!form) return
+  const button = event.currentTarget as HTMLButtonElement
+  form.tags = toggleTag(form.tags, name)
+  editorTag.value = ''
+  // 选中的标签会移到前面，取消未保存的新标签时按钮会消失。
+  await nextTick()
+  const target = button.isConnected ? button : editorTagInput.value
+  target?.focus()
+}
+
+function onEditorTagEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  addEditorTag()
 }
 
 function toggleWeekDay(day: number) {
@@ -325,9 +384,11 @@ function saveEditor() {
 
   const now = Date.now()
   const existing = form.id ? props.items.find(item => item.id === form.id) : undefined
+  const pendingTag = tagName(editorTag.value)
   const patch = {
     title,
     note: form.note,
+    tags: pendingTag ? unique([...form.tags, pendingTag]) : form.tags,
     color: form.color,
     repeat: cloneRepeatRule(form.repeat),
     alarm: { enabled: form.alarmEnabled, time: form.alarmTime.trim() || '09:00' },
@@ -336,13 +397,13 @@ function saveEditor() {
   }
   if (existing) {
     Object.assign(existing, patch)
+    if (tag.value && !tags.value.includes(tag.value)) tag.value = ''
     if (existing.repeat?.freq === 'none') existing.waitingNextAt = null
     emit('notify', '待办已更新')
   } else {
     emit('add', {
       id: crypto.randomUUID(),
       ...patch,
-      tags: unique([...presetTags.value, ...(tag.value ? [tag.value] : [])]),
       completed: false,
       pinned: false,
       order: orderAfter(props.items),
@@ -371,7 +432,7 @@ defineExpose({ focusSearch })
       <form class="input-row" @submit.prevent="add">
         <label class="input-box"><Plus :size="15" /><input ref="entry" v-model="draft" aria-label="添加待办" placeholder="添加待办，回车保存（可带 #标签）…" maxlength="300"></label>
         <button class="icon-btn toolbar-icon" type="button" title="预设高亮色和标签" aria-label="预设高亮色和标签" :aria-expanded="showPreset" @click="showPreset = !showPreset; tagQuery = ''"><SlidersHorizontal :size="16" /></button>
-        <button class="btn-primary quick-rule-btn" type="button" title="新建待办（可选备注、周期与提醒）" @click="openEditor()">＋ 规则</button>
+        <button class="btn-primary quick-rule-btn" type="button" title="新建待办（可选标签、颜色、备注、周期与提醒）" @click="openEditor()">＋ 规则</button>
       </form>
 
       <div v-if="showPreset" class="inline-popover">
@@ -532,18 +593,40 @@ defineExpose({ focusSearch })
       </section>
     </div>
 
-    <!-- 合并后的待办详情编辑框（备注 + 周期 + 节假日/调休 + 农历 + 定时提醒） -->
-    <div v-if="editor" class="overlay" @click.self="closeEditor" @keydown.esc.stop="closeEditor">
-      <form class="drawer todo-editor" role="dialog" aria-modal="true" aria-label="编辑待办与周期提醒" @submit.prevent="saveEditor">
+    <div v-if="editor" class="overlay" @click.self="closeEditor" @keydown.esc.stop="!$event.isComposing && closeEditor()">
+      <form class="drawer todo-editor" role="dialog" aria-modal="true" aria-labelledby="todo-editor-title" @submit.prevent="saveEditor">
         <header class="drawer-header">
-          <h2>{{ editor.id ? '编辑待办' : '新建待办' }}</h2>
-          <button type="button" class="icon-btn" aria-label="关闭编辑" @click="closeEditor"><X :size="17" /></button>
+          <h2 id="todo-editor-title">{{ editor.id ? '编辑待办' : '新建待办' }}</h2>
+          <button ref="editorClose" type="button" class="icon-btn" aria-label="关闭编辑" @keydown.shift.tab.exact.prevent="editorSave?.focus()" @click="closeEditor"><X :size="17" /></button>
         </header>
         <div class="drawer-body">
           <label class="field">标题
-            <input v-model="editor.title" maxlength="300" required placeholder="只填标题即可保存，其他均选填">
+            <input v-model="editor.title" v-focus maxlength="300" required placeholder="只填标题即可保存，其他均选填">
           </label>
-          <label class="field">备注 <small class="field-hint">（选填，可放链接、流程或背景说明）</small>
+          <div role="radiogroup" aria-labelledby="todo-color">
+            <strong id="todo-color">颜色标记</strong>
+            <div class="editor-colors">
+              <label v-for="choice in colors" :key="choice.label" class="filter-pill" :class="{ 'is-active': editor.color === choice.value }">
+                <input v-model="editor.color" type="radio" name="todo-color" class="color-dot" :data-color="choice.value || 'none'" :value="choice.value">
+                {{ choice.label }}
+              </label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="todo-tag">标签 <small class="field-hint">（可多选）</small></label>
+            <div class="tag-entry">
+              <input id="todo-tag" ref="editorTagInput" v-model="editorTag" maxlength="30" placeholder="输入标签，回车添加" @keydown.enter="onEditorTagEnter">
+              <button type="button" class="link-btn" :disabled="!tagName(editorTag)" @click="addEditorTag">添加</button>
+            </div>
+            <div v-if="editorOptions.length" class="choices editor-tags">
+              <button
+                v-for="name in editorOptions" :key="name" type="button" class="filter-pill"
+                :class="{ 'is-active': editor.tags.includes(name) }" :aria-pressed="editor.tags.includes(name)"
+                @click="toggleEditorTag(name, $event)"
+              >#{{ name }}<span v-if="editor.tags.includes(name)" aria-hidden="true"> ×</span></button>
+            </div>
+          </div>
+          <label class="field"><span>备注 <small class="field-hint">（选填，可放链接、流程或背景说明）</small></span>
             <textarea v-model="editor.note" rows="2" placeholder="在主列表保持简洁，需要时点击展开"></textarea>
           </label>
 
@@ -671,7 +754,7 @@ defineExpose({ focusSearch })
           <label v-if="editor.repeat.freq !== 'none'" class="field">
             <span class="field-label">法定节假日与调休 <small class="field-hint">已内置 {{ HOLIDAY_YEARS_COVERED }}</small></span>
             <select v-model="editor.repeat.holiday as HolidayRule" aria-label="节假日与调休策略">
-              <option value="ignore">忽略节假日（按日历原样执行）</option>
+              <option value="ignore">所有日期（含周末和法定节假日）</option>
               <option value="cn_workday">仅中国工作日（跳过法定假 + 含调休补班）</option>
               <option value="cn_restday">仅休息日与法定节假日（排除调休补班）</option>
               <option value="shift_next">遇节假日/休息日顺延至下一工作日</option>
@@ -706,7 +789,7 @@ defineExpose({ focusSearch })
         <p v-if="editorError" class="form-error" role="alert">{{ editorError }}</p>
         <div class="drawer-actions">
           <button type="button" class="secondary-btn" @click="closeEditor">取消</button>
-          <button class="btn-primary"><Check :size="14" style="margin-right:4px" />保存</button>
+          <button ref="editorSave" class="btn-primary" @keydown.tab.exact.prevent="editorClose?.focus()"><Check :size="14" style="margin-right:4px" />保存</button>
         </div>
       </form>
     </div>
@@ -717,11 +800,11 @@ defineExpose({ focusSearch })
 .quick-rule-btn { flex-shrink: 0; padding: 0 9px; font-size: 12px; }
 
 .tag-chip {
-  height: 20px;
-  padding: 0 3px 0 7px;
-  border-radius: 999px;
+  min-height: 20px;
+  padding: 2px 3px 2px 7px;
+  border-radius: 10px;
   font-size: 11px;
-  line-height: 1;
+  line-height: 1.35;
   display: inline-flex;
   align-items: center;
   gap: 1px;
@@ -786,6 +869,23 @@ defineExpose({ focusSearch })
 .waiting-hint { font-size: 11px; color: var(--sub); }
 
 .field-hint { font-weight: 400; color: var(--sub); font-size: 11px; }
+.editor-tags { max-height: 96px; overflow-y: auto; margin-top: 2px; font-weight: 400; }
+.editor-colors { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.editor-colors label {
+  flex: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+}
+.editor-colors .color-dot { appearance: none; width: 11px; height: 11px; margin: 0; transform: none; }
+.editor-colors .color-dot[data-color="none"] { border-color: var(--field-line); }
+.editor-colors .color-dot:checked { outline: 1px solid var(--accent-primary); outline-offset: 1px; }
+.editor-colors label:has(:focus-visible) { outline: 2px solid var(--accent-primary); outline-offset: -3px; }
+@media (max-height: 480px) {
+  .todo-editor .drawer-body { gap: 8px; }
+}
 .freq-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
 .freq-pill { justify-content: center; text-align: center; }
 .pair-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

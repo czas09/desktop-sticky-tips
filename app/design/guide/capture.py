@@ -43,9 +43,7 @@ with sync_playwright() as api:
     click(page, "设置")
     click(page, "浅色")
     click(page, "保存设置")
-    tab(page, "待办")
-    click(page, "移除标签 紧急")
-    capture(page, "tasks")
+    # 待办清单与新建框由 tests/todo_editor.py --capture 一起生成。
 
     tab(page, "提示词")
     click(page, "新建")

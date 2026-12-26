@@ -1,20 +1,47 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Clock3, Copy, File, FileArchive, Files, FileVideo,
-  Folder, FolderOpen, HardDrive, Info, ListFilter, RefreshCw, ScanSearch, ShieldCheck, Square, X } from 'lucide-vue-next'
-import { deferredDetails, formatCount, largeFiles, scopes, type Entry } from './samples'
-import './disk.css'
+import { ArrowLeft, BellRing, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Copy, File, FileArchive, Files, FileVideo,
+  Folder, FolderOpen, HardDrive, Info, ListFilter, Play, RefreshCw, RotateCcw, ScanSearch, ShieldCheck, Sparkles, SlidersHorizontal, Square, X } from 'lucide-vue-next'
+import { deferredDetails, formatCount, largeFiles, scopes as baseline, type Entry } from './samples'
+import { useMonitor, type Schedule } from './monitor'
+import MonitorSettings from '../../src/disk/MonitorSettings.vue'
+import DiskReport from './DiskReport.vue'
+import { arcPath, palette, MAX_SLICES, freeColor, otherColor } from '../../src/disk/chart'
+import '../../src/disk/disk.css'
 
 const props = defineProps<{ visible:boolean }>()
-const emit = defineEmits<{ copy:[value:string], background:[active:boolean] }>()
+const emit = defineEmits<{ copy:[value:string], background:[active:boolean], notice:[label:string], notify:[text:string] }>()
 const selected = ref(0)
-const scope = computed(() => scopes[selected.value])
+const monitors = { D:useMonitor('D'), C:useMonitor('C') }
+const monitor = computed(() => monitors[baseline[selected.value].drive.id])
+const status = computed(() => monitor.value.state)
+const rule = computed(() => status.value.rule)
+const editing = ref(false)
+const reporting = ref(false)
+const reportButton = ref<HTMLButtonElement>()
+const simulateButton = ref<HTMLButtonElement>()
+const settingsButton = ref<HTMLButtonElement>()
+const running = computed(() => ['creating','analyzing'].includes(status.value.phase))
+const scopes = computed(() => baseline.map(item => {
+  const { phase, sample, scannedAt } = monitors[item.drive.id].state
+  if (phase === 'idle') return item
+  const drive = { ...item.drive, used:sample.used }
+  if (item.drive.root !== item.root || !scannedAt) return { ...item, drive }
+  drive.root = sample.root
+  return { ...item, drive, root:sample.root, count:sample.root.files! }
+}))
+const scope = computed(() => scopes.value[selected.value])
 const drive = computed(() => scope.value.drive)
 const usage = computed(() => Math.round(drive.value.used / drive.value.total * 100))
 const completed = ref(['昨天 20:24', '', ''])
-const last = computed(() => completed.value[selected.value])
+function scanTime(i:number) {
+  const item = scopes.value[i]
+  return (item.root===item.drive.root && monitors[item.drive.id].state.scannedAt) || completed.value[i]
+}
+const last = computed(() => scanTime(selected.value))
 const stopped = ref('')
 const scanning = ref(false)
+const withAnalysis = ref(false)
 const dirScanning = ref(false)
 const background = ref(false)
 const tick = ref(0)
@@ -33,13 +60,6 @@ const overlay = ref<'scope'|'info'|'locate'>('scope')
 const location = ref('')
 /** 按需补扫后的目录缓存，模拟仅补扫当前查看的深层目录 */
 const resolvedDirs = ref<Record<string, Entry[]>>({})
-
-const palette = [
-  '#E69F00', '#3B82F6', '#10B981', '#EC4899',
-  '#8B5CF6', '#F97316', '#14B8A6', '#E11D48'
-]
-const otherColor = '#9CA3AF'
-const freeColor = '#CBD5E1'
 
 const currentChildren = computed<Entry[]>(() => {
   if (current.value.children?.length) return current.value.children
@@ -65,36 +85,6 @@ interface Slice {
   entry?: Entry
   entryIndex?: number
   interactive: boolean
-}
-
-const MAX_SLICES = 8
-const R_OUT = 90
-const R_IN = 52
-
-function arcPath(startAngle: number, endAngle: number): string {
-  const sweep = endAngle - startAngle
-  if (sweep >= Math.PI * 2 - 0.0005) {
-    // 整圆用两段半圆弧绘制，避免 SVG 起终点重合
-    return [
-      `M 0 ${-R_OUT}`,
-      `A ${R_OUT} ${R_OUT} 0 1 1 0 ${R_OUT}`,
-      `A ${R_OUT} ${R_OUT} 0 1 1 0 ${-R_OUT}`,
-      `M 0 ${-R_IN}`,
-      `A ${R_IN} ${R_IN} 0 1 0 0 ${R_IN}`,
-      `A ${R_IN} ${R_IN} 0 1 0 0 ${-R_IN}`,
-      'Z'
-    ].join(' ')
-  }
-  const x1 = Math.sin(startAngle) * R_OUT
-  const y1 = -Math.cos(startAngle) * R_OUT
-  const x2 = Math.sin(endAngle) * R_OUT
-  const y2 = -Math.cos(endAngle) * R_OUT
-  const x3 = Math.sin(endAngle) * R_IN
-  const y3 = -Math.cos(endAngle) * R_IN
-  const x4 = Math.sin(startAngle) * R_IN
-  const y4 = -Math.cos(startAngle) * R_IN
-  const large = sweep > Math.PI ? 1 : 0
-  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R_OUT} ${R_OUT} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)} A ${R_IN} ${R_IN} 0 ${large} 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`
 }
 
 const colorByName = computed<Record<string, string>>(() => {
@@ -203,9 +193,46 @@ function back() {
 }
 function onEscape(e:KeyboardEvent) {
   if (e.key !== 'Escape' || !props.visible || document.querySelector('dialog[open]') ||
-    e.isComposing || e.target instanceof HTMLSelectElement || scanning.value) return
+    e.isComposing || e.target instanceof HTMLSelectElement) return
+  if (reporting.value) return closeReport()
+  if (scanning.value) return
   back()
 }
+
+function resetDemo() {
+  monitor.value.reset()
+  stopped.value = ''
+  resetView()
+  nextTick(() => (simulateButton.value ?? settingsButton.value)?.focus())
+}
+function saveRule(next: Schedule) {
+  if (Object.keys(next).some(key => next[key as keyof Schedule] !== rule.value[key as keyof Schedule])) {
+    if (status.value.phase !== 'idle') resetDemo()
+    status.value.rule = next
+    nextTick(() => settingsButton.value?.focus())
+  }
+  emit('notify', drive.value.id + ' 盘监控设置已保存')
+}
+function simulate() {
+  if (scanning.value || dirScanning.value) return
+  monitor.value.simulate()
+  stopped.value = ''
+  resetView()
+  nextTick(() => settingsButton.value?.focus())
+}
+function openReport() {
+  status.value.unread = false
+  reporting.value = true
+}
+function closeReport() {
+  reporting.value = false
+  nextTick(() => reportButton.value?.focus())
+}
+watch(() => status.value.phase, (phase, previous) => {
+  if (previous === 'analyzing' && phase === 'ready' && props.visible) emit('notify', drive.value.id + ' 盘 Codex 分析完成')
+})
+watch(() => running.value ? 'Codex 分析中' : status.value.unread ? '磁盘分析报告已生成' : '',
+  label => emit('notice', label))
 function fileIcon(name:string) {
   if (/\.(mov|mp4)$/i.test(name)) return FileVideo
   if (/\.(zip|7z)$/i.test(name)) return FileArchive
@@ -222,7 +249,7 @@ function rowMeta(entry: Entry): string {
   return parts.join(' · ')
 }
 
-// 演示时钟只在手动开始后存在。已用比例来自容量卡，与扫描进度无关。
+// 手动扫描的进度与模拟定时检查相互独立。
 let timer = 0
 let dirTimer = 0
 const steps = 48
@@ -231,8 +258,13 @@ const cursor = computed(() => {
   const dirs = scope.value.root.children!.filter(e => e.kind === 'folder')
   return scope.value.path + (dirs[Math.floor(dirs.length * tick.value / steps)]?.name ?? '')
 })
-function start() {
-  if (scanning.value) return
+function start(analyze = false) {
+  if (scanning.value || running.value || dirScanning.value) return
+  withAnalysis.value = analyze
+  if (analyze && scope.value.root !== drive.value.root) {
+    selected.value = baseline.findIndex(s=>s.drive.id===drive.value.id && s.root===s.drive.root)
+    resetView()
+  }
   stopped.value = ''
   tick.value = 0
   scanning.value = true
@@ -241,7 +273,7 @@ function start() {
   body.value?.scrollTo(0, 0)
   timer = window.setInterval(() => {
     if (++tick.value >= steps) finish()
-  }, 250)
+  }, analyze ? 60 : 250)
 }
 function finish(reason = '') {
   clearInterval(timer)
@@ -249,7 +281,10 @@ function finish(reason = '') {
   background.value = false
   stopped.value = reason
   if (!reason) {
-    completed.value[selected.value] = '今天 ' + new Date().toTimeString().slice(0, 5)
+    const time = '今天 ' + new Date().toTimeString().slice(0, 5)
+    if (withAnalysis.value) monitor.value.analyze(time.slice(-5))
+    else if (scope.value.root===drive.value.root && status.value.phase!=='idle') status.value.scannedAt = time
+    else completed.value[selected.value] = time
     resetView()
   }
 }
@@ -290,30 +325,63 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="pane disk" role="tabpanel" aria-labelledby="tab-disk">
-    <div class="widget-toolbar">
+    <DiskReport v-if="reporting && status.session" :sample="status.sample" :rule="rule" :session="status.session" @back="closeReport"/>
+    <div v-show="!reporting" class="widget-toolbar">
       <div class="paper progress capacity">
         <div>
-          <button class="drive" aria-label="选择扫描范围" aria-haspopup="dialog" :disabled="scanning" @click="show('scope')">
+          <button class="drive" aria-label="选择扫描范围" aria-haspopup="dialog" :disabled="scanning || running || dirScanning" @click="show('scope')">
             <HardDrive :size="16"/>{{ drive.label }}<ChevronDown :size="15"/>
           </button>
           <div class="free"><strong>{{ freeSize.toFixed(1) }}</strong> GB 可用</div>
-          <span>已用 {{ drive.used }} GB，共 {{ drive.total }} GB</span>
+          <span>已用 {{ drive.used.toFixed(1) }} GB，共 {{ drive.total }} GB</span>
         </div>
         <div class="ring" :style="{ '--task-ratio': usage/100 }"><b>{{ usage }}%<small>已用</small></b></div>
+      </div>
+      <div class="monitor-strip" :class="{ alarm:status.phase!=='idle' && status.phase!=='normal' }">
+        <button ref="settingsButton" class="monitor-open" aria-label="监控设置" aria-haspopup="dialog" title="监控设置"
+          :disabled="scanning || dirScanning" @click="editing=true">
+          <SlidersHorizontal :size="16"/>
+          <span role="status">
+            <template v-if="status.phase==='idle'">
+              <b>监控设置<ChevronRight :size="13"/><em v-if="rule.enabled">{{ rule.auto ? 'Codex 自动分析' : '仅报警' }}</em></b>
+              <small v-if="rule.enabled">每天 {{ rule.morning }}、{{ rule.afternoon }} · {{ rule.threshold }}% 报警</small>
+              <small v-else>{{ drive.id }} 盘监控已关闭</small>
+            </template>
+            <template v-else>
+              <b v-if="status.phase==='normal'"><CircleCheck :size="14"/>未达到 {{ rule.threshold }}% 阈值</b>
+              <b v-else-if="status.phase==='alert'"><BellRing :size="14"/>已报警 · 未启用自动分析</b>
+              <b v-else-if="status.phase==='creating'"><BellRing :size="14"/>{{ status.session?.manual?'扫描完成':'已报警' }} · 正在创建 Codex 会话</b>
+              <b v-else-if="status.phase==='analyzing'">会话已创建 · 正在分析近 7 天增长</b>
+              <b v-else><CircleCheck :size="14"/>Codex 分析完成</b>
+              <small>{{ status.session?.time ?? rule.afternoon }} · {{ drive.id }} 盘已用 {{ usage }}% · {{ status.session?.manual?'手动分析':'阈值 '+rule.threshold+'%' }}</small>
+            </template>
+          </span>
+        </button>
+        <button v-if="status.phase==='idle' && rule.enabled" ref="simulateButton" class="demo-trigger"
+          :title="'模拟今天 '+rule.afternoon+' 容量检查，已用 '+status.sample.percent+'%'" :disabled="scanning || dirScanning" @click="simulate">
+          <Play :size="13"/>{{ status.sample.percent >= rule.threshold ? '模拟超限' : '模拟 '+status.sample.percent+'%' }}
+        </button>
+        <button v-if="status.phase==='ready'" ref="reportButton" class="demo-trigger" :disabled="scanning || dirScanning" @click="openReport">查看报告</button>
+        <button v-if="status.phase!=='idle'" class="icon-btn" aria-label="重置演示" title="重置演示，保留监控设置"
+          :disabled="scanning || dirScanning" @click="resetDemo"><RotateCcw :size="15"/></button>
+        <div v-if="running" class="pulse" role="progressbar" aria-label="Codex 分析中"></div>
       </div>
       <div class="scan-line">
         <div class="last" role="status">
           <span v-if="scanning">正在扫描 {{ scope.path }}</span>
           <span v-else-if="stopped">{{ stopped }}</span>
           <span v-else-if="scope.root!==scope.drive.root">扫描范围 {{ scope.path }}</span>
-          <span v-else-if="last"><Clock3 :size="14"/>上次扫描 · {{ last }}</span>
+          <template v-else-if="last"><span><Clock3 :size="14"/>上次扫描</span><small>{{ last }}</small></template>
           <span v-else>尚未扫描 {{ scope.path }}</span>
           <small v-if="!scanning && last && (stopped || scope.root!==scope.drive.root)">上次结果 · {{ last }}</small>
         </div>
-        <button ref="scanButton" :class="scanning?'secondary-btn':'btn-primary'" @click="scanning ? finish('扫描已停止') : start()">
+        <button ref="scanButton" :disabled="running || dirScanning" class="secondary-btn" @click="scanning ? finish('扫描已停止') : start()">
           <template v-if="scanning"><Square :size="14"/>停止扫描</template>
           <template v-else-if="last"><RefreshCw :size="14"/>{{ trail.length ? '重扫 '+scope.path[0]+' 盘' : '重新扫描' }}</template>
           <template v-else><ScanSearch :size="16"/>开始扫描</template>
+        </button>
+        <button v-if="!scanning" class="btn-primary" :disabled="running || dirScanning" @click="start(true)">
+          <Sparkles :size="15"/>{{ scope.root===drive.root ? '扫描并分析' : '分析 '+drive.id+' 盘' }}
         </button>
       </div>
       <template v-if="!scanning && last">
@@ -337,10 +405,11 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <div ref="body" class="widget-body">
+    <div v-show="!reporting" ref="body" class="widget-body">
       <div v-if="scanning" class="scan-state">
         <div class="pulse" role="progressbar" aria-label="正在扫描"></div>
         <h2>已扫描 {{ scanned }} 个文件</h2>
+        <p v-if="withAnalysis">扫描完成后会创建 Codex 模拟会话。</p>
         <code>{{ cursor }}</code>
         <label><input v-model="background" type="checkbox">仅本次允许后台完成</label>
         <p>{{ background ? '切换页签或隐藏后会继续，完成后自动停止。' : '切换页签或隐藏窗口会停止本次扫描。' }}</p>
@@ -393,7 +462,7 @@ onBeforeUnmount(() => {
             </svg>
             <button class="donut-center" :disabled="!trail.length" :aria-label="trail.length ? '返回上一级' : '当前目录汇总'" @click="back">
               <strong>{{ activeSlice ? activeSlice.size.toFixed(1) + ' G' : chartTotal.toFixed(0) + ' G' }}</strong>
-              <span>{{ activeSlice ? activeSlice.label : (isDriveRoot && includeFree ? '整盘总计' : current.name) }}</span>
+              <span>{{ activeSlice ? activeSlice.label : (isDriveRoot && includeFree ? '已统计+可用' : current.name) }}</span>
               <small v-if="trail.length && !activeSlice"><ArrowLeft :size="10"/>返回上级</small>
             </button>
           </div>
@@ -439,10 +508,12 @@ onBeforeUnmount(() => {
         <button v-if="scope.skipped" class="skipped" @click="show('info')">本次扫描跳过 {{ scope.skipped }} 个目录<ChevronRight :size="13"/></button>
       </template>
     </div>
-    <footer class="widget-footer">
-      <ShieldCheck :size="14"/>{{ scanning ? '只统计文件大小，不修改文件' : '仅手动扫描 · 不持续监控磁盘' }}
+    <footer v-show="!reporting" class="widget-footer">
+      <ShieldCheck :size="14"/>模拟数据 · 不访问磁盘或调用 Codex
     </footer>
 
+    <MonitorSettings v-if="editing" :drive="drive.id" :rule="rule" :simulated="status.phase!=='idle'"
+      @close="editing=false" @save="saveRule"/>
     <dialog ref="modal" class="panel-menu" aria-labelledby="disk-title">
       <header class="drawer-header">
         <h2 id="disk-title">{{ { scope:'选择扫描范围', info:'统计说明', locate:'文件位置' }[overlay] }}</h2>
@@ -452,7 +523,7 @@ onBeforeUnmount(() => {
         <button v-for="(item,i) in scopes" :key="item.path" class="panel-option" :aria-pressed="selected===i" @click="choose(i)">
           <component :is="item.root===item.drive.root ? HardDrive : Folder" :size="17"/>
           <span>{{ item.root===item.drive.root ? item.drive.label : '仅扫描 '+item.path }}</span>
-          <small>{{ completed[i]?'有结果':'未扫描' }}</small>
+          <small>{{ scanTime(i)?'有结果':'未扫描' }}</small>
           <Check v-if="selected===i" :size="15"/>
         </button>
         <p>切换范围不会自动开始扫描。</p>

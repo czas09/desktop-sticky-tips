@@ -16,6 +16,7 @@ export async function buildPreview(root, name) {
   const dist = new URL('../../dist/', import.meta.url)
   await mkdir(dist, { recursive: true })
   await writeFile(new URL(name + '-preview.html', dist), html
+    .replace(/\r+\n/g, '\n') // Windows 下移动内联脚本后可能留下双回车。
     .replace(/<link [^>]*rel="stylesheet"[^>]*>/, () => '<style>' + css + '</style>')
     .replace(/<script type="module"[^>]*><\/script>/, () => '<script type="module">' + script + '</script>'))
 }

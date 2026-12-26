@@ -4,6 +4,7 @@ mod bridge;
 mod browser;
 mod db;
 mod desktop;
+mod disk;
 mod git;
 mod launcher;
 mod metadata;
@@ -29,8 +30,10 @@ fn open_bookmark(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn exit_app(app: AppHandle) {
+async fn exit_app(app: AppHandle, state: tauri::State<'_, disk::Disk>) -> Result<(), String> {
+    disk::shutdown(state);
     app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -65,6 +68,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(db::Store::default())
         .manage(usage::Usage::default())
+        .manage(disk::Disk::default())
         .manage(reminder::Reminders::default())
         .setup(|app| {
             // 若请求到达前原实例已经退出，辅助进程不能变成新的桌面实例。
@@ -75,9 +79,16 @@ fn main() {
             desktop::setup(app.handle())?;
             bridge::start(app.handle().clone());
             reminder::setup(app.handle());
+            disk::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            disk::disk_volumes,
+            disk::disk_detail,
+            disk::disk_start,
+            disk::disk_stop,
+            disk::disk_settings,
+            disk::disk_thread,
             usage::usage_snapshot,
             usage::usage_session,
             usage::usage_refresh,

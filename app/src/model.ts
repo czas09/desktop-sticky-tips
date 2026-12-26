@@ -3,10 +3,10 @@ import { defaultRepeatRule, type TodoAlarm, type TodoRepeatRule } from './schedu
 
 export type PriorityColor = 'red' | 'amber' | 'blue' | 'green' | 'purple' | null
 export type CopyPanelKind = 'prompt' | 'bookmark' | 'command' | 'path'
-export type Panel = 'todo' | 'snippets' | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage' | 'reading'
+export type Panel = 'todo' | 'snippets' | 'symbols' | 'launch' | 'reminder' | 'git' | 'usage' | 'reading' | 'disk'
 export const tabShortcut = (index: number) => index >= 0 && index < 9 ? `Alt+${index + 1}` : undefined
 export const copyPanelNames = { prompt: '提示词', bookmark: '网址', command: '指令', path: '路径' } satisfies Record<CopyPanelKind, string>
-export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'snippets', title: '片段' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'git', title: 'Git' }, { id: 'usage', title: '用量' }, { id: 'reading', title: '阅读草稿' }]
+export const allPanels: { id: Panel, title: string }[] = [{ id: 'todo', title: '待办' }, { id: 'snippets', title: '片段' }, { id: 'symbols', title: '字符' }, { id: 'launch', title: '启动' }, { id: 'git', title: 'Git' }, { id: 'usage', title: '用量' }, { id: 'reading', title: '阅读草稿' }, { id: 'disk', title: '磁盘占用' }]
 export interface TabSetting { id: Panel, visible: boolean }
 const legacySnippetIds = new Set<string>(['prompt', 'bookmark', 'command', 'path'])
 export function tabSettings(saved?: TabSetting[]): TabSetting[] {
