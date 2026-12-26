@@ -65,12 +65,12 @@ onMounted(() => dialog.value?.showModal())
                 <span class="switch-track"></span><span class="switch-thumb"></span>
               </span>
             </label>
-            <p v-if="live && draft.auto">上午扫描整盘留存快照。达到阈值时扫描并创建 Codex 会话，持续超限每 24 小时最多一次。会发送匿名目录统计并使用模型额度。</p>
+            <p v-if="live && draft.auto">上午扫描整盘留存快照。达到阈值时扫描并创建 Codex 会话，持续超限每 24 小时最多一次。会发送标准路径模板、命令和用量并使用模型额度。</p>
             <p v-else>{{ draft.auto ? '达到阈值时自动创建会话，对比近 7 天的目录快照，生成清理建议。' : '达到阈值时只报警，不创建会话。' }}</p>
           </div>
         </template>
         <p v-else>关闭后，{{ drive }} 盘停止定时检查和报警。仍可手动扫描。</p>
-        <small v-if="live"><ShieldCheck :size="15"/>仅在本机运行。路径和报告保存在本机，不读取文件内容或执行清理。</small>
+        <small v-if="live"><ShieldCheck :size="15"/>完整路径和报告保存在本机。不读取文件内容或执行清理。</small>
         <small v-else><ShieldCheck :size="15"/>仅模拟检查和会话，不读取磁盘或消耗额度。{{ simulated ? '更改设置将重置本盘演示。' : '' }}</small>
       </div>
       <div v-if="draft.enabled && error" role="alert" class="form-error">{{ error }}</div>

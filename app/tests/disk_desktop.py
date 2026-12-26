@@ -11,16 +11,28 @@ app = Path(__file__).resolve().parents[1]
 mock = NATIVE + r"""
 const bridge=window.__TAURI_INTERNALS__
 const fallback=bridge.invoke
+const command='uv.exe cache prune --cache-dir "$env:LOCALAPPDATA\\uv\\cache"'
+window.expectedCommand=command
 const listeners={}
 bridge.transformCallback=fn=>fn
 const volume={root:'D:\\',serial:12,total:1000e9,used:800e9}
 const state={path:volume.root,drive:volume,checked:0,alert:false,activity:null,
   rule:{enabled:false,auto:false,threshold:90,morning:'10:00',afternoon:'14:00'}}
+window.legacy=()=>{
+  state.report_path='D:\\Users\\Demo\\AppData'
+  state.report.legacy=true
+  listeners['disk-checked']({payload:state.path})
+}
 const at=new Date(2026,10,16,10,30).getTime()
 window.complete=()=>{
   state.activity=null
   state.scan={at,size:800e9,count:1492,skipped:2,dirs:[[120e9,'D:\\工作区'],[45e9,'D:\\工作区\\target'],[30e9,'D:\\下载']],files:[[5e9,'D:\\下载\\镜像.iso']]}
-  if(window.analyze)state.report={at,manual:true,percent:80,base:at-86400000,text:'[1] 请先核对构建产物是否可以重新生成。',thread:'test',
+  if(window.analyze)state.report={at,manual:true,percent:80,base:at-86400000,text:'- 关闭应用后清理缓存。',thread:'test',
+      actions:[
+        {title:'uv 缓存',size:850e6,before:700e6,path:'D:\\Users\\Demo\\AppData\\Local\\uv\\cache',command,note:'停止 uv 任务后再运行。清理未使用缓存，集中存放的项目环境可能需要重建。'},
+        {title:'下载的安装包或归档',size:5e9,before:null,path:'D:\\下载\\镜像.iso',note:'确认安装完成且可以重新获取后，再删除此文件。'},
+        {title:'虚拟磁盘',size:34e9,before:null,protected:true,path:'D:\\虚拟机\\ext4.vhdx',note:'请在所属虚拟机中检查，保留磁盘镜像。'}
+      ],
       rows:[{path:'D:\\工作区\\target',kind:'构建产物',size:45e9,before:18e9}]}
   listeners['disk-done']({payload:{path:state.path,ok:true,message:'扫描完成'}})
 }
@@ -37,6 +49,8 @@ bridge.invoke=async(cmd,args)=>{
       listeners['disk-progress']({payload:state.activity});return
     case 'disk_stop':
       state.activity=null;listeners['disk-done']({payload:{path:state.path,ok:false,message:'扫描已停止'}});return
+    case 'plugin:clipboard-manager|write_text':window.copied=args.text;return
+    case 'reveal_path':window.revealed=args.path;return
     case 'disk_thread':return
     default:return fallback(cmd,args)
   }
@@ -110,15 +124,37 @@ with sync_playwright() as api:
             page.evaluate('v=>document.documentElement.dataset.theme=v',theme)
             fits()
             click('查看报告')
-            expect(disk).to_contain_text('+27 GB')
+            expect(disk.locator('.cleanup li')).to_have_count(3)
+            expect(disk.locator('.command')).to_contain_text('uv.exe cache prune')
+            expect(disk.locator('.cleanup').nth(1)).to_contain_text('D:\\下载\\镜像.iso')
+            expect(disk.locator('.cleanup').last).to_contain_text('请勿直接删除')
+            expect(disk.locator('.delta')).to_contain_text('增加 150 MB')
+            assert disk.locator('.cleanup li').evaluate_all('items=>items.every(e=>e.scrollWidth<=e.clientWidth+1)')
             fits()
             if w==380 and theme=='light':
                 page.wait_for_timeout(3300)
                 shot("report")
+            if w==380 and theme=='light':
+                click('复制命令')
+                page.wait_for_function('window.copied===window.expectedCommand')
+                manual=disk.locator('.cleanup').nth(1)
+                button(manual,'复制路径').click()
+                page.wait_for_function(r"window.copied==='D:\\下载\\镜像.iso'")
+                button(manual,'定位').click()
+                page.wait_for_function(r"window.revealed==='D:\\下载\\镜像.iso'")
+                disk.locator('.rankings > summary').click()
+                expect(disk.locator('.rankings')).to_contain_text('+27 GB')
             click('打开 Codex 会话')
             page.keyboard.press('Escape')
             expect(button(disk,'查看报告')).to_be_focused()
     assert page.evaluate("requests.includes('disk_thread') && requests.filter(c=>c==='disk_stop').length===1")
+    page.evaluate('legacy()')
+    click('上次报告')
+    expect(disk.locator('.report-path')).to_contain_text(r'D:\Users\Demo\AppData')
+    expect(disk).to_contain_text('旧版 Codex 回复')
+    page.keyboard.press("Escape")
+    expect(button(disk,'上次报告')).to_be_focused()
+    expect(disk.locator('.path')).to_have_text('D:\\')
     assert not errors,errors
     print("PASS disk panel",browser.version)
     browser.close()

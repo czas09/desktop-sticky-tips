@@ -1,4 +1,5 @@
 use super::{
+    cleanup::{self, Action},
     scan::{Scan, Volume},
     Result,
 };
@@ -24,7 +25,11 @@ pub struct Row {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Report {
     pub at: i64,
-    base: Option<i64>,
+    pub base: Option<i64>,
+    #[serde(default)]
+    pub actions: Option<Vec<Action>>,
+    #[serde(default)]
+    pub legacy: bool,
     pub manual: bool,
     percent: f64,
     rows: Vec<Row>,
@@ -117,6 +122,8 @@ impl Report {
         Self {
             at: scan.at,
             base: old.map(|v| v.at),
+            actions: Some(cleanup::actions(scan, old, scope)),
+            legacy: false,
             manual,
             percent: (drive.used as f64 * 1000.0 / drive.total as f64).round() / 10.0,
             rows,
@@ -126,15 +133,36 @@ impl Report {
         }
     }
     fn prompt(&self) -> String {
-        let data:Vec<_>=self.rows.iter().enumerate().map(|(i,r)|serde_json::json!({
-            "编号":i+1,"可能类别":r.kind,"当前MiB":r.size/1048576,"此前MiB":r.before.map(|v|v/1048576)
-        })).collect();
-        let period = match self.base {
-            None => "首次扫描，仅有当前大小".into(),
-            Some(t) => format!("两次快照相隔约 {} 分钟", (self.at - t) / 60000),
-        };
-        format!("磁盘空间排查。占用率 {}%。{}。仅根据以下匿名统计用简体中文给出简短建议，使用 [编号] 对应目录，说明增长、可优先排查的项目、清理前提和风险，最多 450 字。不调用工具，不访问文件，不执行清理。类别仅供参考，此前为空时不得推断增长，目录逻辑大小不等于可回收空间。数据为 {}",
-          self.percent,period,serde_json::Value::Array(data))
+        let mut task = String::from("列出这次 Windows 磁盘扫描中值得处理的具体项目。只输出简体中文 Markdown 无序列表，每条以「- 」开头。先列可复制的 PowerShell 命令，再列手动检查路径。不写开场、编号、汇总、通用建议或结尾。每条写明对象、当前大小、可用的增长数据、用反引号包住的原样命令或路径、清理条件及操作。只允许照抄清单提供的命令，不编造命令或路径。通配符只用于标明位置，不批量删除。对安装目录只提指定备份，不删除程序。占用量不等于可释放量。没有历史大小时不推测增长。不调用工具、不访问文件、不执行清理。");
+        if let Some(base) = self.base {
+            task.push_str(&format!("对比间隔约 {} 分钟。", (self.at - base) / 60000));
+        }
+        let mut count = 0;
+        for item in self.actions.iter().flatten() {
+            let Some(path) = &item.template else { continue };
+            if item.protected {
+                continue;
+            }
+            count += 1;
+            task.push_str(&format!(
+                "\n- {}，当前 {:.1} MB",
+                item.title,
+                item.size as f64 / 1e6
+            ));
+            if let Some(n) = item.before {
+                task.push_str(&format!("，此前 {:.1} MB", n as f64 / 1e6));
+            }
+            if let Some(cmd) = &item.command {
+                task.push_str(&format!("，PowerShell 命令 `{cmd}`"));
+            }
+            task.push_str(&format!("，位置 `{path}`。{}", item.note));
+        }
+        if count == 0 {
+            task.push_str(
+                "\n无可分享的标准路径。仅输出一条说明，提示在小贴士查看本机路径，禁止猜测。",
+            );
+        }
+        task
     }
 }
 
@@ -303,11 +331,36 @@ mod tests {
         assert_eq!(report.rows[0].before, Some(40));
         assert_eq!(report.rows[1].before, None);
         let prompt = report.prompt();
-        assert!(prompt.contains("构建产物"));
+        assert!(prompt.contains("无序列表"));
         for excluded in ["SECRET", "Private", "C:\\", "target"] {
             assert!(!prompt.contains(excluded))
         }
     }
+    #[test]
+    fn prompt_uses_known_templates_and_never_forwards_file_names() {
+        let mut r = example();
+        let local = std::env::var("LOCALAPPDATA").unwrap();
+        let scan = Scan {
+            dirs: vec![
+                (1_200_000, format!(r"{local}\CrashDumps")),
+                (
+                    987_000_000,
+                    format!(r"{local}\Mozilla\Firefox\Profiles\SecretProfile\cache2"),
+                ),
+                (456_000_000, format!(r"{local}\SecretApp\Logs")),
+            ],
+            files: vec![(1_200_000_000, r"D:\下载\SecretFile.zip".into())],
+            ..Default::default()
+        };
+        r.actions = Some(cleanup::actions(&scan, None, "C:\\"));
+        let prompt = r.prompt();
+        assert!(prompt.contains(r"%LOCALAPPDATA%\CrashDumps"));
+        assert!(prompt.contains(r"D:\下载"));
+        assert!(prompt.contains(r"Profiles\*\cache2"));
+        assert!(!prompt.contains("Secret") && !prompt.contains(&local));
+        assert!(!prompt.contains("此前 "));
+    }
+
     #[test]
     #[ignore = "使用本机 Codex CLI 和回环模拟服务，不调用外部模型"]
     fn codex_local() {

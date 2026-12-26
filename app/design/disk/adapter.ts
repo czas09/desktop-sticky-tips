@@ -1,4 +1,4 @@
-import type { Detail, DiskPreview, Schedule } from '../../src/disk/types'
+import type { Detail, DiskPreview, Schedule, CleanupAction } from '../../src/disk/types'
 import { drives, deferredDetails, type Entry } from './samples'
 
 // 只在正式版离线预览入口注入。目录、报告和会话不会访问本机。
@@ -61,8 +61,20 @@ export function diskPreview(): DiskPreview {
           api.onActivity?.({path:d.path,count,scheduled:false,phase:'codex'})
           await new Promise(resolve=>setTimeout(resolve,1200))
           if(id!==generation)return undefined as T
-          d.report={at,base:prior?.at??null,manual:true,percent:Math.floor(1000*current.used/current.total)/10,thread:null,error:null,
-            text:'模拟报告 · '+(prior?'与上次快照相比，目录用量没有变化。':'暂无历史快照，建议先检查大目录中的缓存和归档，保留原始资料。'),
+          const actions=detail.files.flatMap<CleanupAction>(([size,path])=>{
+            const before=prior ? size : null
+            if(path.endsWith('.vhdx'))return [{title:'虚拟磁盘',size,path,before,protected:true,note:'在所属虚拟机或备份工具中检查，保留磁盘镜像。'}]
+            if(/\\(下载|Downloads)\\.+\.(iso|zip)$/.test(path))return [{title:'下载的安装包或归档',size,path,before,protected:false,note:'确认安装或解压完成且可以重新获取后再删除。'}]
+            return []
+          })
+          const appData='C:\\Users\\Demo\\AppData'
+          if(d.path===appData || detail.dirs.some(([,path])=>path===appData)){
+            actions.unshift({title:'uv 缓存',path:appData+'\\Local\\uv\\cache',size:850e6,before:prior?850e6:null,
+              command:'uv.exe cache prune --cache-dir "$env:LOCALAPPDATA\\uv\\cache"',
+              note:'停止 uv 任务后再运行。清理未使用缓存，集中存放的项目环境可能需要重建。'})
+          }
+          d.report={actions,at,base:prior?.at??null,manual:true,percent:Math.floor(1000*current.used/current.total)/10,thread:null,error:null,
+            text:'模拟报告\n'+actions.filter(a=>!a.protected).map(a=>'- '+a.path+' · '+a.note).join('\n'),
             rows:detail.dirs.slice(0,5).map(([size,path])=>({size,path,before:prior?size:null,kind:'示例目录'}))}
         }
         api.onActivity?.(null)

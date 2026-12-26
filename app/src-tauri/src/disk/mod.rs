@@ -1,4 +1,5 @@
 mod analysis;
+mod cleanup;
 mod scan;
 
 use analysis::Report;
@@ -197,22 +198,60 @@ pub struct Detail {
     alert: bool,
     scan: Option<Scan>,
     report: Option<Report>,
+    report_path: Option<String>,
     activity: Option<Activity>,
 }
+fn report_for(
+    db: &Connection,
+    drive: &Volume,
+    path: &str,
+    scan: Option<&Scan>,
+) -> Result<(Option<Report>, Option<String>)> {
+    let id = key(drive, path);
+    // 整盘尚无分析时也能直接找到最近一次子目录报告，返回时保留当前扫描范围。
+    let saved: Option<(String, String)> = db
+        .query_row(
+            "SELECT id,body FROM reports WHERE id=?1 OR (?2 AND instr(id,?1)=1)
+         ORDER BY (id=?1) DESC,rowid DESC LIMIT 1",
+            params![id, path == drive.root],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db_err)?;
+    let Some((report_id, body)) = saved else {
+        return Ok((None, None));
+    };
+    let (_, scope) = report_id.split_once(':').ok_or("报告范围无效")?;
+    let mut r: Report = serde_json::from_str(&body).map_err(db_err)?;
+    if r.actions.is_none() {
+        // 旧版报告仅保留排名，须匹配当时的完整快照，不能误用后来一次普通扫描。
+        let historical;
+        let source = if report_id == id && scan.is_some_and(|s| s.at == r.at) {
+            scan
+        } else {
+            historical = read_scan(db, &report_id, r.at, true)?;
+            historical.as_ref().filter(|s| s.at == r.at)
+        };
+        if let Some(source) = source {
+            let base = match r.base {
+                Some(at) => read_scan(db, &report_id, at, true)?.filter(|s| s.at == at),
+                None => None,
+            };
+            r.actions = Some(cleanup::actions(source, base.as_ref(), scope));
+        }
+        r.legacy = true;
+    }
+    Ok((Some(r), Some(scope.into())))
+}
+
 #[tauri::command]
 pub async fn disk_detail(app: AppHandle, path: String) -> Result<Detail> {
     let (drive, path) = scan::scope(&path)?;
     let db = connect(&app)?;
     let c = config(&db, &drive)?;
     let id = key(&drive, &path);
-    let raw: Option<String> = db
-        .query_row("SELECT body FROM reports WHERE id=?", [&id], |r| r.get(0))
-        .optional()
-        .map_err(db_err)?;
-    let report = raw
-        .map(|s| serde_json::from_str(&s).map_err(db_err))
-        .transpose()?;
     let scan = read_scan(&db, &id, 0, false)?;
+    let (report, report_path) = report_for(&db, &drive, &path, scan.as_ref())?;
     let activity = app.state::<Disk>().active.lock().unwrap().clone();
     Ok(Detail {
         drive,
@@ -222,6 +261,7 @@ pub async fn disk_detail(app: AppHandle, path: String) -> Result<Detail> {
         alert: c.alert,
         scan,
         report,
+        report_path,
         activity,
     })
 }
@@ -504,6 +544,55 @@ mod tests {
         c.rule.morning = "13:00".into();
         assert!(!c.rule.valid());
     }
+    #[test]
+    fn recover_legacy_checklist_from_exact_scope_and_timestamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut db = open_db(&tmp.path().join("legacy.sqlite3")).unwrap();
+        let v = volume();
+        let scope = r"C:\workspace";
+        let id = key(&v, scope);
+        let body = serde_json::json!({"at":2,"base":1,"manual":true,"percent":82.1,"rows":[],
+            "text":"旧版回复","error":null,"thread":null})
+        .to_string();
+        db.execute("INSERT INTO reports VALUES(?,?)", params![id, body])
+            .unwrap();
+        for at in 1..=3 {
+            let scan = Scan {
+                at,
+                dirs: vec![(
+                    100 * at as u64,
+                    r"C:\workspace\target\debug\incremental".into(),
+                )],
+                ..Default::default()
+            };
+            save_scan(&mut db, &id, &scan).unwrap();
+        }
+        let (report, path) = report_for(&db, &v, &v.root, None).unwrap();
+        assert_eq!(path.as_deref(), Some(scope));
+        let report = report.unwrap();
+        assert!(report.legacy);
+        let actions = report.actions.unwrap();
+        assert_eq!((actions[0].size, actions[0].before), (200, Some(100)));
+        assert!(report_for(&db, &v, r"C:\other", None).unwrap().0.is_none());
+        let other = Volume {
+            serial: 99,
+            ..v.clone()
+        };
+        assert!(report_for(&db, &other, &v.root, None).unwrap().0.is_none());
+        db.execute("DELETE FROM scans WHERE at=2", []).unwrap();
+        assert!(report_for(&db, &v, &v.root, None)
+            .unwrap()
+            .0
+            .unwrap()
+            .actions
+            .is_none());
+        assert_eq!(
+            db.query_row("SELECT body FROM reports", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            body
+        );
+    }
+
     #[test]
     fn persistent_history_is_bounded_and_volume_specific() {
         let tmp = tempfile::tempdir().unwrap();

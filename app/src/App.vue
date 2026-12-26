@@ -415,6 +415,9 @@ async function performCopy(text: string, item?: Item, color?: string) {
   }
   return true
 }
+async function copyDiskText(value: string) {
+  if (await performCopy(value)) showToast('已复制到剪贴板')
+}
 async function copySessionId(id: string) {
   if (await performCopy(id)) showToast('已复制会话 ID')
 }
@@ -727,7 +730,7 @@ async function toggleCompact() {
         <!-- 已配置的 Git 定时同步独立于是否访问过该页。 -->
         <GitPanel v-if="visited.has('git') || data.git?.paths?.length" :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" :workspace-visible="workspaceVisible" v-model="data.git" @notify="showToast" />
         <DiskPanel v-if="visited.has('disk')" v-show="active === 'disk'" :visible="active === 'disk' && workspaceVisible"
-          @notify="showToast" @copy="performCopy" @locate="locate"/>
+          @notify="showToast" @copy="copyDiskText" @locate="locate"/>
         <ReadingPanel v-if="visited.has('reading')" v-show="active === 'reading'" ref="readingPanel"
           :store="readingStore" :active="active === 'reading'" :visible="active === 'reading' && workspaceVisible"
           @collapse="toggleCompact" @notify="showToast" @copy="copySessionId" />
@@ -742,7 +745,7 @@ async function toggleCompact() {
       <footer v-if="active !== 'reading' || saveError" class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="saveError.includes('CONFLICT') ? reloadAfterConflict() : flush()">{{ saveError.includes('CONFLICT') ? '放弃草稿并重载' : '重试' }}</button></template>
         <template v-else-if="readingFailed"><AlertCircle :size="13"/>阅读草稿保存失败<button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'snippets' && snippetKind === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'snippets' && snippetKind === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'snippets' && snippetKind === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'snippets' && snippetKind === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'disk'">扫描并分析会向 Codex 发送匿名统计</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'snippets' && snippetKind === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'snippets' && snippetKind === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'snippets' && snippetKind === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'snippets' && snippetKind === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'disk'">仅提供清理建议，不自动删除</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
       </footer>
     </div>
 

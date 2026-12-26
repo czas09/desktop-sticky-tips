@@ -205,7 +205,7 @@ onBeforeUnmount(()=>{
 
 <template>
   <section class="pane disk live-disk" role="tabpanel" aria-labelledby="tab-disk">
-    <Report v-if="reporting && data?.report" :report="data.report" :path="data.path" @back="back"
+    <Report v-if="reporting && data?.report" :report="data.report" :path="data.report_path || data.path" @back="back"
       @notify="emit('notify',$event)" @locate="emit('locate',$event)" @copy="emit('copy',$event)"/>
     <template v-if="drive && rule && data">
       <div v-show="!reporting" class="widget-toolbar">
@@ -228,7 +228,7 @@ onBeforeUnmount(()=>{
               <small v-else>定时监控已关闭</small>
             </span>
           </button>
-          <button v-if="data.report" ref="reportButton" class="demo-trigger" @click="reporting=true">查看报告</button>
+          <button v-if="data.report" ref="reportButton" class="demo-trigger" @click="reporting=true">{{ data.report_path && data.report_path!==data.path ? '上次报告' : '查看报告' }}</button>
           <button class="icon-btn" aria-label="统计说明" @click="info?.showModal()"><CircleHelp :size="16"/></button>
         </div>
         <div v-if="!activity" class="scan-line">
@@ -240,7 +240,7 @@ onBeforeUnmount(()=>{
           <button class="secondary-btn" :disabled="blocked" @click="start(false,path)">
             <RefreshCw v-if="scan" :size="14"/><ScanSearch v-else :size="14"/>{{ trail.length?'扫描此目录':scan?'重新扫描':'开始扫描' }}
           </button>
-          <button class="btn-primary" :disabled="blocked" title="立即扫描当前范围，提交匿名统计至 Codex，会使用模型额度" @click="start(true,path)">
+          <button class="btn-primary" :disabled="blocked" title="立即扫描当前范围，向 Codex 发送标准路径模板、命令和用量，会使用模型额度" @click="start(true,path)">
             <Sparkles :size="15"/>扫描并分析
           </button>
         </div>
@@ -283,7 +283,7 @@ onBeforeUnmount(()=>{
             <code>{{ data.path }}</code>
             <p>扫描只读取文件大小等信息。首次扫描建立基线，后续可对比近 7 天的变化。</p>
             <p v-if="preview">当前为离线演示，所有数据均为模拟，不会调用 Codex。</p>
-            <p v-else>「扫描并分析」会向 Codex 发送匿名目录统计，使用模型额度。不会自动删除文件。</p>
+            <p v-else>「扫描并分析」会向 Codex 发送标准路径模板、命令和用量，使用模型额度。不会自动删除文件。</p>
           </div>
           <template v-else>
             <div v-if="!files && slices.length" class="chart-card">
@@ -334,7 +334,7 @@ onBeforeUnmount(()=>{
         <header class="drawer-header"><h2>统计说明</h2><button class="icon-btn" aria-label="关闭" @click="info?.close()"><X :size="16"/></button></header>
         <p>容量按系统可用空间计算。目录按文件逻辑大小估算，压缩、稀疏文件、硬链接和无权访问的项目会影响结果。跳过重解析点和云端占位文件。</p>
         <p>每次扫描保留最大的 4096 个目录和最多 100 个 ≥ 1 GB 的文件，列表最多显示 100 项。目录明细不足时可单独扫描。</p>
-        <p>「扫描并分析」会创建只读 Codex 会话，发送目录编号、推测类别和用量变化。首次或无可比快照时仅分析当前大小。</p>
+        <p>「扫描并分析」会创建只读 Codex 会话，发送标准缓存路径模板、对应清理命令和用量变化。完整路径和自定义名称保留在本机。首次或无可比快照时仅分析当前大小。</p>
         <p v-if="data.checked">最近定时检查 {{ stamp(data.checked) }}</p>
       </dialog>
       <MonitorSettings v-if="editing" live :drive="drive.root[0]" :rule="rule" :persist="persist" @close="editing=false"/>

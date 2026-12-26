@@ -13,14 +13,19 @@ export interface DiskPreview {
 }
 export type Stat = [number,string]
 export type Scan = {at:number, count:number, size:number, skipped:number, dirs:Stat[], files:Stat[]}
+export type CleanupAction = {
+  title:string, path:string, size:number, before:number|null, note:string,
+  command?:string|null, protected?:boolean
+}
 export type Report = {
+  actions?:CleanupAction[]|null, legacy?:boolean,
   at:number, base:number|null, manual:boolean, percent:number, thread:string|null,
   text:string, error:string|null,
   rows:{path:string, size:number, before:number|null, kind:string}[]
 }
 export type Detail = {
   drive:Volume, path:string, rule:Schedule, checked:number, alert:boolean,
-  scan:Scan|null, report:Report|null, activity:Activity|null
+  scan:Scan|null, report:Report|null, report_path?:string|null, activity:Activity|null
 }
 export function size(n:number) {
   const i = Math.max(0, Math.min(4, Math.floor(Math.log10(Math.max(1,Math.abs(n)))/3)))
