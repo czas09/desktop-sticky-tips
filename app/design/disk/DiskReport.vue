@@ -24,7 +24,7 @@ onMounted(() => backButton.value?.focus())
     <div class="paper">
       <b><TrendingUp :size="16"/>近 7 天增长</b>
       <strong>+{{ sample.growth.toFixed(1) }} <span>GB</span></strong>
-      <div class="report-stamp">今天 {{ rule.afternoon }} 检查 · 已用 {{ sample.percent }}% · 报警阈值 {{ rule.threshold }}%</div>
+      <div class="report-stamp">今天 {{ session.time }} · 已用 {{ sample.percent }}% · {{ session.manual?'手动分析':'报警阈值 '+rule.threshold+'%' }}</div>
     </div>
     <div class="report-summary">
       <h3 class="section-title">Codex 分析 · 模拟</h3>
@@ -58,7 +58,7 @@ onMounted(() => backButton.value?.focus())
       <button class="icon-btn" aria-label="关闭" @click="conversation?.close()"><X :size="16"/></button>
     </header>
     <b>{{ session.title }}</b>
-    <article><strong>小贴士 · 自动发送</strong><p>{{ session.prompt }}</p></article>
+    <article><strong>小贴士 · {{ session.manual?'手动触发':'自动发送' }}</strong><p>{{ session.prompt }}</p></article>
     <article><strong>Codex</strong><p>{{ session.reply }}</p>
       <p v-for="row in sample.rows.slice(1)" :key="row.path">{{ row.name }} 新增 {{ row.added.toFixed(1) }} GB。{{ row.advice }}</p>
     </article>

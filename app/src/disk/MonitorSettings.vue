@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { BellRing, Clock3, ShieldCheck, SquareTerminal, X } from 'lucide-vue-next'
-import type { DriveId, Schedule } from './monitor'
+import type { Schedule } from './types'
 
-const props = defineProps<{ drive: DriveId, rule: Schedule, simulated: boolean }>()
+const props = defineProps<{ drive: string, rule: Schedule, simulated?: boolean, live?: boolean, persist?: (rule: Schedule) => Promise<void> }>()
 const emit = defineEmits<{ close: [], save: [rule: Schedule] }>()
 const dialog = ref<HTMLDialogElement>()
 const draft = ref({ ...props.rule })
@@ -14,9 +14,17 @@ const error = computed(() => {
   if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100) return '报警阈值请填 1 到 100 的整数。'
   return ''
 })
-function submit() {
-  if (draft.value.enabled && error.value) return
+const saving = ref(false)
+const failed = ref('')
+async function submit() {
+  if (saving.value || draft.value.enabled && error.value) return
   const rule = draft.value.enabled ? { ...draft.value } : { ...props.rule, enabled: false }
+  if (props.persist) {
+    saving.value = true
+    try { await props.persist(rule) }
+    catch (e) { failed.value = String(e); return }
+    finally { saving.value = false }
+  }
   dialog.value?.close()
   emit('save', rule)
 }
@@ -24,11 +32,11 @@ onMounted(() => dialog.value?.showModal())
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel-menu monitor-dialog" aria-labelledby="monitor-title" @close="emit('close')">
+  <dialog ref="dialog" class="panel-menu monitor-dialog" aria-labelledby="monitor-title" @cancel="saving && $event.preventDefault()" @close="emit('close')">
     <form novalidate @submit.prevent="submit">
       <header class="drawer-header">
         <h2 id="monitor-title">{{ drive }} 盘监控设置</h2>
-        <button type="button" class="icon-btn" aria-label="关闭" @click="dialog?.close()"><X :size="16"/></button>
+        <button type="button" class="icon-btn" :disabled="saving" aria-label="关闭" @click="dialog?.close()"><X :size="16"/></button>
       </header>
       <div class="drawer-body">
         <label class="monitor-option">
@@ -57,16 +65,19 @@ onMounted(() => dialog.value?.showModal())
                 <span class="switch-track"></span><span class="switch-thumb"></span>
               </span>
             </label>
-            <p>{{ draft.auto ? '达到阈值时自动创建会话，对比近 7 天的目录快照，生成清理建议。' : '达到阈值时只报警，不创建会话。' }}</p>
+            <p v-if="live && draft.auto">上午扫描整盘留存快照。达到阈值时扫描并创建 Codex 会话，持续超限每 24 小时最多一次。会发送匿名目录统计并使用模型额度。</p>
+            <p v-else>{{ draft.auto ? '达到阈值时自动创建会话，对比近 7 天的目录快照，生成清理建议。' : '达到阈值时只报警，不创建会话。' }}</p>
           </div>
         </template>
         <p v-else>关闭后，{{ drive }} 盘停止定时检查和报警。仍可手动扫描。</p>
-        <small><ShieldCheck :size="15"/>仅模拟检查和会话，不读取磁盘或消耗额度。{{ simulated ? '更改设置将重置本盘演示。' : '' }}</small>
+        <small v-if="live"><ShieldCheck :size="15"/>仅在本机运行。路径和报告保存在本机，不读取文件内容或执行清理。</small>
+        <small v-else><ShieldCheck :size="15"/>仅模拟检查和会话，不读取磁盘或消耗额度。{{ simulated ? '更改设置将重置本盘演示。' : '' }}</small>
       </div>
       <div v-if="draft.enabled && error" role="alert" class="form-error">{{ error }}</div>
+      <div v-else-if="failed" role="alert" class="form-error">{{ failed }}</div>
       <div class="drawer-actions">
-        <button type="button" class="secondary-btn" @click="dialog?.close()">取消</button>
-        <button type="submit" class="btn-primary" :disabled="draft.enabled && !!error">保存设置</button>
+        <button type="button" class="secondary-btn" :disabled="saving" @click="dialog?.close()">取消</button>
+        <button type="submit" class="btn-primary" :disabled="saving || draft.enabled && !!error">保存设置</button>
       </div>
     </form>
   </dialog>

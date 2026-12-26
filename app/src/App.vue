@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { BookOpenText, Braces, Layers, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { HardDrive, BookOpenText, Braces, Layers, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
 import { confirm, message } from '@tauri-apps/plugin-dialog'
 import CharacterMark from './CharacterMark.vue'
@@ -13,6 +13,7 @@ import LaunchPanel from './LaunchPanel.vue'
 import UsagePanel from './UsagePanel.vue'
 import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
+import DiskPanel from './disk/DiskPanel.vue'
 import ReadingPanel from './ReadingPanel.vue'
 import { readingStore, browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
 import { copyPanelNames, libraryGroups, migrateLegacyReminders, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
@@ -25,7 +26,7 @@ const props = defineProps<{ initialPanel?: Panel }>()
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
 const icons = { todo:ListChecks, snippets:Layers, prompt:TextQuote, bookmark:Globe, command:Terminal,
-  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark, reading:BookOpenText }
+  symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark, reading:BookOpenText, disk:HardDrive }
 const tabMenuOpen = ref(false)
 const tabMenu = ref<HTMLElement>()
 const tabTrigger = ref<HTMLButtonElement>()
@@ -683,7 +684,7 @@ async function toggleCompact() {
         </div>
         <span class="drag-space" title="拖动窗口"></span>
         <div class="header-actions">
-          <button v-if="active !== 'symbols' && active !== 'git' && active !== 'usage' && !(active === 'reading' && readingPanel?.editing)" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
+          <button v-if="active !== 'symbols' && active !== 'git' && active !== 'usage' && active !== 'disk' && !(active === 'reading' && readingPanel?.editing)" class="icon-btn" title="搜索" aria-label="搜索" :disabled="active === 'launch' || active === 'reminder'" @click="focusSearch"><Search :size="15"/></button>
           <button class="icon-btn" :class="{ 'is-pinned': data.settings.alwaysOnTop }" title="置顶窗口" aria-label="置顶窗口" :aria-pressed="data.settings.alwaysOnTop" @click="pinWindow"><Pin :size="15"/></button>
           <button class="icon-btn" title="窗口透明度" aria-label="窗口透明度" :aria-expanded="opacityPopover" @click="opacityPopover = !opacityPopover"><Eye :size="16"/></button>
           <button ref="settingsTrigger" class="icon-btn" title="设置" aria-label="设置" @click="openSettings"><Settings :size="15"/></button>
@@ -725,6 +726,8 @@ async function toggleCompact() {
         </slot>
         <!-- 已配置的 Git 定时同步独立于是否访问过该页。 -->
         <GitPanel v-if="visited.has('git') || data.git?.paths?.length" :key="'git:' + data.settings.dataDir" v-show="active === 'git' && !compact" :visible="active === 'git' && !compact" :workspace-visible="workspaceVisible" v-model="data.git" @notify="showToast" />
+        <DiskPanel v-if="visited.has('disk')" v-show="active === 'disk'" :visible="active === 'disk' && workspaceVisible"
+          @notify="showToast" @copy="performCopy" @locate="locate"/>
         <ReadingPanel v-if="visited.has('reading')" v-show="active === 'reading'" ref="readingPanel"
           :store="readingStore" :active="active === 'reading'" :visible="active === 'reading' && workspaceVisible"
           @collapse="toggleCompact" @notify="showToast" @copy="copySessionId" />
@@ -739,7 +742,7 @@ async function toggleCompact() {
       <footer v-if="active !== 'reading' || saveError" class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="saveError.includes('CONFLICT') ? reloadAfterConflict() : flush()">{{ saveError.includes('CONFLICT') ? '放弃草稿并重载' : '重试' }}</button></template>
         <template v-else-if="readingFailed"><AlertCircle :size="13"/>阅读草稿保存失败<button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'snippets' && snippetKind === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'snippets' && snippetKind === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'snippets' && snippetKind === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'snippets' && snippetKind === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'snippets' && snippetKind === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'snippets' && snippetKind === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'snippets' && snippetKind === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'snippets' && snippetKind === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'disk'">扫描并分析会向 Codex 发送匿名统计</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
       </footer>
     </div>
 

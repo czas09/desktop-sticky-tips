@@ -2,13 +2,8 @@ import { onBeforeUnmount, reactive } from 'vue'
 import { drives, type Entry } from './samples'
 
 export type DriveId = keyof typeof drives
-export interface Schedule {
-  enabled: boolean
-  morning: string
-  afternoon: string
-  threshold: number
-  auto: boolean
-}
+import type { Schedule } from '../../src/disk/types'
+export type { Schedule } from '../../src/disk/types'
 
 interface Change {
   path: string
@@ -38,16 +33,36 @@ const changes: Record<DriveId, Change[]> = {
   ]
 }
 
-function snapshot(id: DriveId, time: string) {
+// 手动分析沿用屏幕上的用量。初始示例用已有文件和目录还原 7 天前的大小。
+const recent: Record<DriveId, Change[]> = {
+  D: [
+    { path: 'workspace\\桌面工具', added: 16.7, file: 'build-target', action: '优先检查',
+      advice: '构建目录增长最多。确认没有正在运行的构建，保留要发布的版本，再清理可重新生成的产物。' },
+    { path: '下载', added: 12.5, file: '设计素材合集.zip', action: '核对用途',
+      advice: '检查压缩包是否已完整解压，确认原始素材另有备份后再处理。' },
+    { path: '备份', added: 8.2, file: '工作站备份.vhdx', action: '建议保留',
+      advice: '备份镜像仍在增长，先核对恢复点和保留周期。' }
+  ],
+  C: [
+    { ...changes.C[0], added: 16.8 },
+    { ...changes.C[1], added: 7.2, file: '离线安装包.iso' },
+    { path: 'Program Files', added: 4.8, file: 'assets.pak', action: '建议保留',
+      advice: '这是应用资源文件。如需释放空间，先检查对应应用是否仍在使用。' }
+  ]
+}
+
+function snapshot(id: DriveId, time: string, initial = false) {
   const drive = drives[id]
   const root = structuredClone(drive.root)
-  const rows = changes[id].map(change => {
+  const rows = (initial ? recent : changes)[id].map(change => {
     let dir = root
     const parents: Entry[] = [root]
     for (const name of change.path.split('\\')) {
       dir = dir.children!.find(entry => entry.name === name)!
       parents.push(dir)
     }
+    const info = { ...change, name: dir.name, path: id + ':\\' + change.path }
+    if (initial) return { ...info, before: dir.size - change.added, after: dir.size }
     const before = dir.size
     const existing = dir.children?.find(entry => entry.name === change.file)
     if (existing) {
@@ -62,27 +77,29 @@ function snapshot(id: DriveId, time: string) {
       parent.updated = '今天 ' + time
       parent.children?.sort((a, b) => b.size - a.size)
     }
-    return { ...change, before, after: dir.size, name: dir.name, path: id + ':\\' + change.path }
+    return { ...info, before, after: dir.size }
   }).sort((a, b) => b.added - a.added)
   const growth = rows.reduce((sum, row) => sum + row.added, 0)
   // 样本精度为 0.01 GB，C 盘 429.21 / 476.9 刚好达到 90%。
-  const used = +(drive.used + growth).toFixed(2)
-  const percent = Math.round(used * 100) * 100 / Math.round(drive.total * 100)
-  return { id, root, rows, growth, used, percent }
+  const used = initial ? drive.used : +(drive.used + growth).toFixed(2)
+  const percent = initial ? Math.round(used / drive.total * 100) : Math.round(used * 100) * 100 / Math.round(drive.total * 100)
+  return { id, root, rows, growth, used, percent, initial }
 }
 
 export type Snapshot = ReturnType<typeof snapshot>
 type Provider = 'Codex' | 'Antigravity'
-export interface Session { title: string, prompt: string, reply: string }
-type Analyzer = (sample: Snapshot, rule: Schedule) => Session
+export interface Session { title: string, prompt: string, reply: string, manual: boolean, time: string }
+type Analyzer = (sample: Snapshot, rule: Schedule, manual: boolean, time: string) => Session
 
 // 只实现 Codex 的本地演示。其他分析器未注册，不在界面提供选择。
 const analyzers = {
-  Codex: (sample, rule) => {
+  Codex: (sample, rule, manual, time) => {
     const top = sample.rows[0]
+    const reason = manual ? '用户手动发起扫描' : `达到 ${rule.threshold}% 报警阈值`
     return {
-      title: sample.id + ' 盘空间排查 · ' + rule.afternoon,
-      prompt: `${sample.id} 盘已用 ${sample.percent}%，达到 ${rule.threshold}% 报警阈值。请对比近 7 天的目录快照，按增长量排序，说明清理风险。只分析，不修改文件。`,
+      manual, time,
+      title: sample.id + ' 盘空间排查 · ' + time,
+      prompt: `${sample.id} 盘已用 ${sample.percent}%，${reason}。请对比近 7 天的目录快照，按增长量排序，说明清理风险。只分析，不修改文件。`,
       reply: `近 7 天增加了 ${sample.growth.toFixed(1)} GB，其中 ${Math.round(top.added / sample.growth * 100)}% 来自 ${top.name}。${top.advice}`
     }
   }
@@ -101,6 +118,7 @@ export function useMonitor(id: DriveId) {
   let timer = 0
   function reset() {
     clearTimeout(timer)
+    if (state.sample.initial) state.sample = snapshot(id, state.rule.afternoon)
     state.phase = 'idle'
     state.session = null
     state.unread = false
@@ -118,10 +136,16 @@ export function useMonitor(id: DriveId) {
       state.phase = 'alert'
       return
     }
-    state.scannedAt = '今天 ' + rule.afternoon
+    analyze(rule.afternoon, false)
+  }
+  function analyze(time: string, manual = true) {
+    if (state.phase === 'creating' || state.phase === 'analyzing') return
+    if (manual && state.phase === 'idle') state.sample = snapshot(id, time, true)
+    state.scannedAt = '今天 ' + time
+    state.unread = false
+    state.session = analyzers.Codex(state.sample, state.rule, manual, time)
     state.phase = 'creating'
     timer = window.setTimeout(() => {
-      state.session = analyzers.Codex(state.sample, rule)
       state.phase = 'analyzing'
       timer = window.setTimeout(() => {
         state.phase = 'ready'
@@ -130,5 +154,5 @@ export function useMonitor(id: DriveId) {
     }, 1300)
   }
   onBeforeUnmount(() => clearTimeout(timer))
-  return { state, simulate, reset }
+  return { state, simulate, analyze, reset }
 }

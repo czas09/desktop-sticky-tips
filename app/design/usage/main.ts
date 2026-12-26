@@ -4,6 +4,7 @@ import '../../../styles/components.css'
 import '../../src/desktop.css'
 import App from '../../src/App.vue'
 import '../../src/panels.css'
+import { diskPreview } from '../disk/adapter'
 import UsagePanel from '../../src/UsagePanel.vue'
 import { preview } from './sample'
 
@@ -19,4 +20,4 @@ createApp({
     usage: ({ visible }: { visible: boolean }) =>
       h(UsagePanel, { visible, scene: scene.value, preview: preview(scene.value), onRecover: recover })
   })
-}).directive('focus', { mounted: element => element.focus() }).mount('#app')
+}).provide('diskPreview',diskPreview()).directive('focus', { mounted: element => element.focus() }).mount('#app')
