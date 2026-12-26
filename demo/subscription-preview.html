@@ -1,0 +1,1253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌面小贴士 · 订阅页签交互原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr;
+      color: #303437; background: #e9edee radial-gradient(#cdd3d6 .8px, transparent 1px) center / 18px 18px;
+      font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+
+    /* ======================== 顶部演示控制栏 ======================== */
+    .demo-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+      padding: 10px 3vw; background: #fff; border-bottom: 1px solid #d8dddf;
+    }
+    .demo-bar strong { display: flex; align-items: center; gap: 9px; font-size: 15px; white-space: nowrap; }
+    .demo-bar strong::before {
+      content: ""; width: 20px; height: 20px; border-radius: 4px;
+      background: linear-gradient(135deg, #ffda62 68%, #cb8d14 69% 82%, transparent 83%);
+    }
+    .demo-desc { font-size: 12px; color: #586268; }
+    .demo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+    .demo-controls label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #4a5568; }
+    .demo-controls select, .demo-btn {
+      font: inherit; font-size: 12px; height: 30px; padding: 0 10px;
+      border: 1px solid #cbd2d6; border-radius: 6px; background: #fff; color: #2b3135; cursor: pointer;
+    }
+    .demo-btn:hover { background: #f3f5f6; border-color: #aeb6bb; }
+    .demo-btn.is-primary { background: #fff6cf; border-color: #d9b44a; color: #4a3508; font-weight: 600; }
+    .demo-btn.is-primary:hover { background: #ffefad; }
+    .stage { display: grid; place-items: center; padding: 16px 8px; position: relative; }
+
+    /* ======================== 小贴士正式版视觉变量 ======================== */
+    .widget-frame {
+      --font-sans: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "Cascadia Code", "Consolas", ui-monospace, SFMono-Regular, monospace;
+      width: min(100vw - 16px, 380px);
+      height: max(380px, min(780px, 100dvh - 96px));
+      border-radius: 11px; overflow: hidden;
+      display: flex; flex-direction: column; position: relative;
+      font-family: var(--font-sans);
+      transition: width 180ms ease, height 180ms ease;
+      container-type: size;
+    }
+    .widget-frame[data-size="360"] { width: 360px; height: 380px; }
+    .widget-frame[data-size="950"] { width: min(100vw - 16px, 950px); height: 720px; }
+
+    .widget-frame[data-theme="dark"] {
+      --panel-top: #26262A;
+      --panel-solid: #1A1A1D;
+      --paper-card: #29292D;
+      --paper-card-hover: #323238;
+      --well: #19191C;
+      --ink: #F6F4EE;
+      --sub: #B8B7BA;
+      --fill: #FFE34F;
+      --fill-ink: #26200C;
+      --accent: #FFE34F;
+      --soft: rgba(255, 227, 79, 0.14);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --field: #303036;
+      --field-line: #83838E;
+      --field-hint: #BDBDC7;
+      --danger: #FF948A;
+      --danger-bg: rgba(255, 118, 105, 0.15);
+      --danger-line: rgba(255, 148, 138, 0.36);
+      --warn: #FCD34D;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --warn-line: rgba(252, 211, 77, 0.34);
+      --ok: #6EE7B7;
+      --ok-bg: rgba(52, 211, 153, 0.14);
+      --auto: #93C5FD;
+      --auto-bg: rgba(59, 130, 246, 0.16);
+      --fold-top: rgba(255, 227, 79, 0.16);
+      --fold-bot: rgba(255, 227, 79, 0.07);
+      --fold-line: rgba(255, 227, 79, 0.28);
+      --shadow: 0 18px 42px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.09);
+      color: var(--ink);
+      background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-solid) 100%);
+      box-shadow: var(--shadow);
+    }
+    .widget-frame[data-theme="light"] {
+      --panel-top: #FFF8DA;
+      --panel-solid: #FAE9B2;
+      --paper-card: #FFF9E2;
+      --paper-card-hover: #FFFDF2;
+      --well: #F6E8B9;
+      --ink: #332812;
+      --sub: #624E26;
+      --fill: #F7C745;
+      --fill-ink: #26200C;
+      --accent: #71510D;
+      --soft: rgba(113, 81, 13, 0.12);
+      --border-subtle: rgba(82, 60, 14, 0.13);
+      --border-strong: rgba(82, 60, 14, 0.24);
+      --field: #FFFDF6;
+      --field-line: #947637;
+      --field-hint: #775E2D;
+      --danger: #A23228;
+      --danger-bg: rgba(162, 50, 40, 0.10);
+      --danger-line: rgba(162, 50, 40, 0.30);
+      --warn: #8A5306;
+      --warn-bg: rgba(217, 119, 6, 0.13);
+      --warn-line: rgba(180, 100, 8, 0.30);
+      --ok: #0E7A55;
+      --ok-bg: rgba(14, 138, 95, 0.11);
+      --auto: #0F6CBD;
+      --auto-bg: rgba(15, 108, 189, 0.11);
+      --fold-top: rgba(247, 199, 69, 0.38);
+      --fold-bot: rgba(247, 199, 69, 0.18);
+      --fold-line: rgba(113, 81, 13, 0.24);
+      --shadow: 0 14px 36px rgba(48, 36, 10, 0.20), 0 0 0 1px rgba(82, 60, 14, 0.16);
+      color: var(--ink);
+      background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-solid) 100%);
+      box-shadow: var(--shadow);
+    }
+
+    button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 1px;
+    }
+
+    /* ======================== 顶栏与导航 ======================== */
+    .widget-header { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px; flex: 0 0 auto; position: relative; }
+    .current-panel {
+      display: inline-flex; align-items: center; gap: 7px; padding: 3px 6px; margin-left: -6px;
+      border-radius: 7px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em;
+    }
+    .current-panel:hover { background: var(--soft); }
+    .current-panel svg.lead { width: 19px; height: 19px; }
+    .current-panel svg.caret { width: 14px; height: 14px; color: var(--sub); transition: transform 150ms ease; }
+    .current-panel[aria-expanded="true"] svg.caret { transform: rotate(180deg); }
+    .win-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 6px; display: inline-grid; place-items: center;
+      color: var(--sub); flex: 0 0 auto;
+    }
+    .icon-btn:hover { color: var(--ink); background: var(--soft); }
+    .icon-btn svg { width: 15px; height: 15px; }
+
+    /* 页签下拉菜单 */
+    .tab-menu {
+      position: absolute; top: 44px; left: 14px; z-index: 40;
+      width: 210px; max-height: calc(100% - 60px); overflow-y: auto;
+      padding: 5px; border-radius: 10px;
+      background: var(--paper-card); border: 1px solid var(--border-strong);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+    }
+    .tab-menu-item {
+      width: 100%; display: flex; align-items: center; gap: 9px;
+      padding: 7px 9px; border-radius: 7px; font-size: 13px; text-align: left;
+    }
+    .tab-menu-item:hover { background: var(--soft); }
+    .tab-menu-item.is-active { background: var(--soft); color: var(--accent); font-weight: 600; }
+    .tab-menu-item svg { width: 15px; height: 15px; flex: 0 0 auto; }
+    .tab-menu-item .shortcut { margin-left: auto; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
+
+    /* 图标导航轨（8 项） */
+    .nav-wrap { padding: 0 14px 8px; flex: 0 0 auto; }
+    .nav-track {
+      display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px;
+      padding: 3px; border-radius: 10px; background: var(--well); border: 1px solid var(--border-subtle);
+    }
+    .nav-tab {
+      height: 30px; border-radius: 7px; display: grid; place-items: center;
+      color: var(--sub); transition: color 150ms ease, background 150ms ease;
+    }
+    .nav-tab:hover { color: var(--ink); }
+    .nav-tab.is-active { background: var(--fill); color: var(--fill-ink); }
+    .nav-tab svg { width: 16px; height: 16px; }
+
+    /* ======================== 工作区 ======================== */
+    .workspace { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    .pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
+    /* 黄色折纸摘要区 */
+    .summary-wrap { padding: 0 14px 8px; flex: 0 0 auto; }
+    .summary-card {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: 11px; text-align: left;
+      background: linear-gradient(155deg, var(--fold-top) 0%, var(--fold-bot) 100%);
+      border: 1px solid var(--fold-line);
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    .summary-card:hover { border-color: var(--accent); }
+    .summary-left { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .summary-kicker { font-size: 11px; color: var(--sub); display: flex; align-items: center; gap: 5px; }
+    .summary-main { font-size: 14px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+    .summary-sub { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+    .summary-right {
+      flex: 0 0 auto; text-align: right; padding-left: 10px;
+      border-left: 1px solid var(--border-subtle);
+    }
+    .summary-money { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; color: var(--accent); }
+    .summary-money-label { font-size: 11px; color: var(--sub); margin-top: 2px; }
+
+    /* 工具区 */
+    .widget-toolbar { padding: 0 14px 8px; display: flex; flex-direction: column; gap: 7px; flex: 0 0 auto; }
+    .input-row { display: flex; align-items: center; gap: 7px; }
+    .input-box {
+      flex: 1 1 auto; min-width: 0; height: 36px; display: flex; align-items: center; gap: 7px;
+      padding: 0 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--field-line);
+    }
+    .input-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--soft); }
+    .input-box svg { width: 15px; height: 15px; color: var(--sub); flex: 0 0 auto; }
+    .input-box input {
+      flex: 1 1 auto; min-width: 0; border: 0; background: none; color: var(--ink);
+      font: inherit; font-size: 13px; outline: none;
+    }
+    .input-box input::placeholder { color: var(--field-hint); }
+    .btn-primary {
+      height: 36px; padding: 0 12px; border-radius: 7px; flex: 0 0 auto;
+      background: var(--fill); color: var(--fill-ink); font-size: 13px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .btn-primary:hover { filter: brightness(0.96); }
+    .btn-primary svg { width: 14px; height: 14px; }
+
+    .filter-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .chips { display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-bottom: 1px; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      height: 24px; padding: 0 8px; border-radius: 999px; font-size: 11px; white-space: nowrap;
+      color: var(--sub); border: 1px solid var(--border-subtle); background: transparent;
+    }
+    .chip:hover { color: var(--ink); border-color: var(--border-strong); }
+    .chip.is-active { background: var(--soft); color: var(--accent); border-color: var(--fold-line); font-weight: 600; }
+    .sort-select {
+      font: inherit; font-size: 11px; color: var(--sub); background: transparent;
+      border: 0; cursor: pointer; flex: 0 0 auto; padding: 2px 4px; border-radius: 5px;
+    }
+    .sort-select:hover { color: var(--ink); background: var(--soft); }
+    .sort-select option { background: var(--paper-card); color: var(--ink); }
+
+    /* ======================== 列表正文 ======================== */
+    .widget-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 14px 12px; }
+    .group { margin-bottom: 12px; }
+    .group-head {
+      width: 100%; display: flex; align-items: center; gap: 6px;
+      padding: 4px 2px 6px; font-size: 12px; font-weight: 600; color: var(--sub);
+      text-align: left;
+    }
+    .group-head:hover { color: var(--ink); }
+    .group-head svg { width: 13px; height: 13px; transition: transform 150ms ease; }
+    .group-head[aria-expanded="false"] svg { transform: rotate(-90deg); }
+    .group-head.is-danger { color: var(--danger); }
+    .group-head.is-warn { color: var(--warn); }
+    .group-count { font-weight: 500; opacity: 0.85; font-variant-numeric: tabular-nums; }
+    .card-list { display: flex; flex-direction: column; gap: 8px; }
+
+    /* 订阅卡片 */
+    .sub-card {
+      border-radius: 10px; background: var(--paper-card); border: 1px solid var(--border-subtle);
+      padding: 10px 11px; display: flex; flex-direction: column; gap: 6px;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .sub-card:hover { background: var(--paper-card-hover); border-color: var(--border-strong); }
+    .sub-card.is-overdue { border-color: var(--danger-line); box-shadow: inset 3px 0 0 var(--danger); }
+    .sub-card.is-soon { border-color: var(--warn-line); box-shadow: inset 3px 0 0 var(--warn); }
+    .sub-card.is-paused { opacity: 0.68; }
+
+    .sub-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .sub-title-wrap { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .sub-title { font-size: 14px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+    .sub-due { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+    .days-pill {
+      flex: 0 0 auto; font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 999px;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+      color: var(--sub); background: var(--soft);
+    }
+    .days-pill.is-overdue { color: var(--danger); background: var(--danger-bg); }
+    .days-pill.is-soon { color: var(--warn); background: var(--warn-bg); }
+    .days-pill.is-ok { color: var(--ok); background: var(--ok-bg); }
+
+    .sub-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11px; }
+    .meta-tag {
+      padding: 1px 6px; border-radius: 5px; background: var(--well); color: var(--sub);
+      border: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums;
+    }
+    .meta-tag.is-price { color: var(--ink); font-weight: 600; }
+    .meta-tag.is-auto { color: var(--auto); background: var(--auto-bg); border-color: transparent; }
+    .meta-tag.is-manual { color: var(--accent); background: var(--soft); border-color: transparent; }
+    .sub-note { font-size: 12px; color: var(--sub); line-height: 1.4; overflow-wrap: anywhere; }
+
+    .sub-actions {
+      display: flex; align-items: center; gap: 6px; padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .act-btn {
+      height: 27px; padding: 0 9px; border-radius: 6px; font-size: 12px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-subtle);
+      background: transparent; color: var(--ink);
+    }
+    .act-btn:hover { background: var(--soft); border-color: var(--border-strong); }
+    .act-btn.is-renew { background: var(--fill); color: var(--fill-ink); border-color: transparent; font-weight: 600; }
+    .act-btn.is-renew:hover { filter: brightness(0.95); }
+    .act-btn svg { width: 13px; height: 13px; }
+    .act-spacer { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+
+    /* 空状态 */
+    .empty-state {
+      padding: 28px 16px; text-align: center; color: var(--sub); font-size: 13px;
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+    }
+    .empty-state svg { width: 28px; height: 28px; opacity: 0.65; }
+    .link-btn { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-size: 12px; }
+
+    /* 底栏 */
+    .widget-footer {
+      flex: 0 0 auto; padding: 6px 14px 8px; border-top: 1px solid var(--border-subtle);
+      font-size: 11px; color: var(--sub); display: flex; align-items: center; justify-content: space-between;
+    }
+    .toast {
+      position: absolute; left: 14px; right: 14px; bottom: 38px; z-index: 30;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 11px; border-radius: 8px; font-size: 12px;
+      background: var(--paper-card); border: 1px solid var(--border-strong);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    }
+    .toast button { color: var(--accent); font-weight: 600; white-space: nowrap; }
+
+    /* ======================== 居中编辑框 ======================== */
+    .modal-mask {
+      position: absolute; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.48);
+      display: grid; place-items: center; padding: 12px;
+    }
+    .drawer {
+      width: min(100%, 352px); max-height: 94%; display: flex; flex-direction: column;
+      border-radius: 11px; background: var(--paper-card); border: 1px solid var(--border-strong);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.42); overflow: hidden;
+    }
+    .drawer-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 14px; border-bottom: 1px solid var(--border-subtle);
+    }
+    .drawer-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+    .drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field > label { font-size: 12px; font-weight: 600; color: var(--sub); }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .field-row-price { display: grid; grid-template-columns: 88px 1fr; gap: 8px; }
+    .text-input, .select-input, .textarea-input {
+      width: 100%; padding: 7px 9px; border-radius: 7px;
+      background: var(--field); border: 1px solid var(--field-line); color: var(--ink);
+      font: inherit; font-size: 13px;
+    }
+    .text-input, .select-input { min-height: 36px; }
+    .text-input::placeholder, .textarea-input::placeholder { color: var(--field-hint); }
+    .textarea-input { resize: vertical; min-height: 56px; }
+    .seg {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px;
+      border-radius: 8px; background: var(--well); border: 1px solid var(--border-subtle);
+    }
+    .seg button { height: 28px; border-radius: 6px; font-size: 12px; color: var(--sub); }
+    .seg button.is-active { background: var(--fill); color: var(--fill-ink); font-weight: 600; }
+    .check-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+    .check-pill {
+      height: 26px; padding: 0 9px; border-radius: 6px; font-size: 12px;
+      border: 1px solid var(--border-subtle); color: var(--sub); background: var(--field);
+    }
+    .check-pill.is-active { background: var(--soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+    .preview-box {
+      padding: 8px 10px; border-radius: 8px; background: var(--well); border: 1px solid var(--border-subtle);
+      font-size: 11px; color: var(--sub); line-height: 1.5; font-variant-numeric: tabular-nums;
+    }
+    .form-error { font-size: 12px; color: var(--danger); padding: 0 14px 6px; }
+    .drawer-foot {
+      display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+      padding: 10px 14px; border-top: 1px solid var(--border-subtle);
+    }
+    .btn-ghost {
+      height: 34px; padding: 0 12px; border-radius: 7px; font-size: 13px;
+      border: 1px solid var(--border-subtle); color: var(--ink);
+    }
+    .btn-ghost:hover { background: var(--soft); }
+
+    /* ======================== 仿真系统通知 ======================== */
+    .win-toast {
+      position: fixed; right: 20px; bottom: 20px; z-index: 90; width: 320px;
+      border-radius: 10px; background: #232327; color: #f6f4ee;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      padding: 12px 13px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .win-toast-head { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #b8b7ba; }
+    .win-toast-dot { width: 12px; height: 12px; border-radius: 3px; background: linear-gradient(135deg, #ffe34f 68%, #cb8d14 69%); }
+    .win-toast-title { font-size: 13px; font-weight: 650; }
+    .win-toast-body { font-size: 12px; color: #d6d5d8; }
+    .win-toast-actions { display: flex; gap: 6px; }
+    .win-toast-actions button {
+      flex: 1 1 0; height: 28px; border-radius: 6px; font-size: 12px;
+      background: rgba(255, 255, 255, 0.09); color: #f6f4ee;
+    }
+    .win-toast-actions button:hover { background: rgba(255, 255, 255, 0.16); }
+    .win-toast-actions button.is-main { background: #ffe34f; color: #26200c; font-weight: 600; }
+
+    /* 短窗口压缩 */
+    @container (max-height: 480px) {
+      .summary-wrap { padding-bottom: 6px; }
+      .summary-card { padding: 7px 10px; }
+      .summary-sub { display: none; }
+      .widget-footer { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="demo-bar">
+    <strong>订阅页签 · 交互原型</strong>
+    <span class="demo-desc">基准日期 2026-12-26（示例数据，仅保存在内存）</span>
+    <div class="demo-controls">
+      <label>主题
+        <select id="ctrlTheme">
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+        </select>
+      </label>
+      <label>尺寸
+        <select id="ctrlSize">
+          <option value="default">380 × 780 默认</option>
+          <option value="360">360 × 380 最小</option>
+          <option value="950">950 × 720 宽屏</option>
+        </select>
+      </label>
+      <label>场景
+        <select id="ctrlScene">
+          <option value="default">默认示例</option>
+          <option value="empty">空列表</option>
+        </select>
+      </label>
+      <button class="demo-btn is-primary" id="btnNotify">模拟到期通知</button>
+      <button class="demo-btn" id="btnReset">重置示例</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="widget-frame" id="widget" data-theme="dark" data-size="default" aria-label="桌面小贴士预览">
+      <!-- 顶栏 -->
+      <header class="widget-header">
+        <button class="current-panel" id="tabMenuBtn" aria-expanded="false" aria-haspopup="menu">
+          <svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+            <path d="M2 10h20M6 15h4"></path>
+          </svg>
+          <span>订阅</span>
+          <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+        <div class="win-actions">
+          <button class="icon-btn" title="置顶（原型）" aria-label="置顶">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          </button>
+          <button class="icon-btn" title="设置（原型）" aria-label="设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+          </button>
+        </div>
+        <div class="tab-menu" id="tabMenu" role="menu" hidden></div>
+      </header>
+
+      <!-- 导航轨 -->
+      <nav class="nav-wrap" aria-label="主导航">
+        <div class="nav-track" id="navTrack"></div>
+      </nav>
+
+      <!-- 订阅工作区 -->
+      <div class="workspace">
+        <section class="pane" aria-label="订阅">
+          <!-- 黄色折纸摘要 -->
+          <div class="summary-wrap" id="summaryWrap"></div>
+
+          <!-- 工具区 -->
+          <div class="widget-toolbar">
+            <div class="input-row">
+              <label class="input-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="searchInput" type="search" placeholder="搜索订阅、备注" aria-label="搜索订阅">
+              </label>
+              <button class="btn-primary" id="btnNew">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                新建
+              </button>
+            </div>
+            <div class="filter-row">
+              <div class="chips" id="filterChips"></div>
+              <select class="sort-select" id="sortSelect" aria-label="排序方式">
+                <option value="due">按到期时间</option>
+                <option value="price">按月均费用</option>
+                <option value="name">按名称</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 正文列表 -->
+          <div class="widget-body" id="listBody"></div>
+        </section>
+      </div>
+
+      <!-- 短提示 / 撤销 -->
+      <div class="toast" id="toast" role="status" hidden>
+        <span id="toastText"></span>
+        <button id="toastUndo" hidden>撤销</button>
+      </div>
+
+      <!-- 底栏 -->
+      <footer class="widget-footer">
+        <span>Alt+8 切到订阅 · Alt+Space 唤回</span>
+        <span id="footerCount"></span>
+      </footer>
+
+      <!-- 居中编辑框 -->
+      <div class="modal-mask" id="modalMask" hidden>
+        <form class="drawer" id="editorForm" novalidate>
+          <div class="drawer-head">
+            <h2 id="editorTitle">新建订阅</h2>
+            <button type="button" class="icon-btn" id="editorClose" aria-label="关闭">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="drawer-body">
+            <div class="field">
+              <label for="fName">服务名称 *</label>
+              <input class="text-input" id="fName" placeholder="例如：穿墙猫">
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="fDue">当前到期日 *</label>
+                <input class="text-input" id="fDue" type="date">
+              </div>
+              <div class="field">
+                <label for="fCycle">续费周期 *</label>
+                <select class="select-input" id="fCycle">
+                  <option value="monthly">按月</option>
+                  <option value="quarterly">按季（3 个月）</option>
+                  <option value="halfyear">按半年（6 个月）</option>
+                  <option value="yearly">按年</option>
+                  <option value="days">自定义天数</option>
+                  <option value="once">仅一次</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" id="customDaysWrap" hidden>
+              <label for="fCycleDays">每多少天续费 *</label>
+              <input class="text-input" id="fCycleDays" type="number" min="1" max="3650" value="30">
+            </div>
+            <div class="field-row-price">
+              <div class="field">
+                <label for="fCurrency">币种</label>
+                <select class="select-input" id="fCurrency">
+                  <option value="CNY">¥ 人民币</option>
+                  <option value="USD">$ 美元</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fPrice">周期金额（选填）</label>
+                <input class="text-input" id="fPrice" type="number" min="0" step="0.01" placeholder="例如：35">
+              </div>
+            </div>
+            <div class="field">
+              <label>续费方式</label>
+              <div class="seg" id="fModeSeg">
+                <button type="button" data-mode="manual" class="is-active">手动续费（防断供）</button>
+                <button type="button" data-mode="auto">自动续费（防误扣）</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>提前提醒节点</label>
+              <div class="check-pills" id="fRemindDays"></div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="fTime">提醒时间</label>
+                <input class="text-input" id="fTime" type="time" value="09:30">
+              </div>
+              <div class="field">
+                <label for="fUrl">续费网址（选填）</label>
+                <input class="text-input" id="fUrl" type="url" placeholder="https://...">
+              </div>
+            </div>
+            <div class="field">
+              <label for="fNote">备注（选填）</label>
+              <textarea class="textarea-input" id="fNote" rows="2" placeholder="例如：主力邮箱账号，支付宝付款"></textarea>
+            </div>
+            <div class="preview-box" id="editorPreview"></div>
+          </div>
+          <div class="form-error" id="editorError" role="alert" hidden></div>
+          <div class="drawer-foot">
+            <button type="button" class="btn-ghost" id="editorCancel">取消</button>
+            <button type="submit" class="btn-primary">保存</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- 仿真 Windows 系统通知 -->
+  <div class="win-toast" id="winToast" hidden role="alertdialog" aria-label="系统通知预览">
+    <div class="win-toast-head">
+      <span class="win-toast-dot"></span>
+      <span>桌面小贴士 · 订阅提醒</span>
+      <button id="winToastClose" style="margin-left:auto;color:#b8b7ba;" aria-label="关闭通知">✕</button>
+    </div>
+    <div class="win-toast-title" id="winToastTitle"></div>
+    <div class="win-toast-body" id="winToastBody"></div>
+    <div class="win-toast-actions">
+      <button class="is-main" id="winToastRenew">已续费</button>
+      <button id="winToastOpen">去续费</button>
+      <button id="winToastSnooze">稍后提醒</button>
+    </div>
+  </div>
+
+  <script>
+    const TODAY = '2026-12-26'
+    const USD_TO_CNY = 7.2
+    const REMIND_CHOICES = [
+      { day: 30, label: '提前 30 天' },
+      { day: 7, label: '提前 7 天' },
+      { day: 3, label: '提前 3 天' },
+      { day: 1, label: '提前 1 天' },
+      { day: 0, label: '当天' },
+    ]
+    const CYCLE_LABELS = {
+      monthly: '按月', quarterly: '按季', halfyear: '按半年', yearly: '按年', days: '自定义', once: '仅一次',
+    }
+    const TABS = [
+      { id: 'todo', title: '待办', icon: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.4 2.4 4.8-5"/>' },
+      { id: 'snippets', title: '片段', icon: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>' },
+      { id: 'symbols', title: '字符', icon: '<path d="M5 18 9.5 6 14 18M7 14h5M16.5 12.5c0-1.5 1-2.5 2.5-2.5s2.5.8 2.5 2.2v5.8M21.5 14.2c-1 0-4.8-.2-4.8 2.2 0 1.2 1 1.8 2.1 1.8 1.4 0 2.7-1 2.7-2.2"/>' },
+      { id: 'launch', title: '启动', icon: '<path d="M5 12h14M13 6l6 6-6 6"/>' },
+      { id: 'git', title: 'Git', icon: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-3 5.5-9.5 5.5"/>' },
+      { id: 'usage', title: '用量', icon: '<path d="m7 7-4 5 4 5M17 7l4 5-4 5"/><path d="M12 6l1.3 4.7L18 12l-4.7 1.3L12 18l-1.3-4.7L6 12l4.7-1.3z"/>' },
+      { id: 'reading', title: '阅读草稿', icon: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5zM20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5z"/>' },
+      { id: 'subscriptions', title: '订阅', icon: '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20M6 15h4"/>' },
+    ]
+
+    function sampleData() {
+      return [
+        {
+          id: 'sub-cat',
+          name: '穿墙猫',
+          dueDate: '2026-12-29',
+          cycle: 'monthly',
+          cycleDays: 30,
+          currency: 'CNY',
+          price: 35,
+          autoRenew: false,
+          remindDays: [7, 3, 1, 0],
+          remindTime: '09:30',
+          url: 'https://example.com/cat/renew',
+          note: '主力套餐 · 支付宝手动续费',
+          paused: false,
+        },
+        {
+          id: 'sub-gpt',
+          name: 'ChatGPT Plus',
+          dueDate: '2026-12-25',
+          cycle: 'monthly',
+          cycleDays: 30,
+          currency: 'USD',
+          price: 20,
+          autoRenew: true,
+          remindDays: [3, 1, 0],
+          remindTime: '10:00',
+          url: 'https://chatgpt.com/#settings/Subscription',
+          note: '美区卡自动扣款，注意是否需要保留',
+          paused: false,
+        },
+        {
+          id: 'sub-icloud',
+          name: 'iCloud+ 200GB',
+          dueDate: '2027-01-07',
+          cycle: 'monthly',
+          cycleDays: 30,
+          currency: 'CNY',
+          price: 21,
+          autoRenew: true,
+          remindDays: [3, 0],
+          remindTime: '09:30',
+          url: '',
+          note: 'Apple 账户自动续订',
+          paused: false,
+        },
+        {
+          id: 'sub-domain',
+          name: '域名 example.com',
+          dueDate: '2027-01-14',
+          cycle: 'yearly',
+          cycleDays: 365,
+          currency: 'CNY',
+          price: 78,
+          autoRenew: false,
+          remindDays: [30, 7, 3, 0],
+          remindTime: '09:30',
+          url: 'https://dash.cloudflare.com',
+          note: 'Cloudflare 托管，提前一周续费更稳',
+          paused: false,
+        },
+        {
+          id: 'sub-ecs',
+          name: '阿里云轻量服务器',
+          dueDate: '2027-02-10',
+          cycle: 'yearly',
+          cycleDays: 365,
+          currency: 'CNY',
+          price: 198,
+          autoRenew: false,
+          remindDays: [30, 7, 3, 0],
+          remindTime: '09:30',
+          url: 'https://swas.console.aliyun.com',
+          note: '个人博客与脚本服务',
+          paused: false,
+        },
+        {
+          id: 'sub-notion',
+          name: 'Notion Plus',
+          dueDate: '2026-11-15',
+          cycle: 'monthly',
+          cycleDays: 30,
+          currency: 'CNY',
+          price: 60,
+          autoRenew: false,
+          remindDays: [7, 0],
+          remindTime: '09:30',
+          url: '',
+          note: '已暂停，暂时切回免费版',
+          paused: true,
+        },
+      ]
+    }
+
+    let items = sampleData()
+    let filterMode = 'all'
+    let searchQuery = ''
+    let sortMode = 'due'
+    let editingId = null
+    let editorAutoRenew = false
+    let editorRemindDays = new Set([7, 3, 1, 0])
+    let pausedOpen = false
+    let toastTimer = null
+    let toastUndoFn = null
+    let activeWinToastId = null
+
+    /* ======================== 日期计算 ======================== */
+    function parseDate(str) {
+      const [y, m, d] = str.split('-').map(Number)
+      return new Date(y, m - 1, d)
+    }
+    function fmtDate(date) {
+      const y = date.getFullYear()
+      const m = String(date.getMonth() + 1).padStart(2, '0')
+      const d = String(date.getDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+    function daysUntil(dueStr) {
+      const diff = parseDate(dueStr).getTime() - parseDate(TODAY).getTime()
+      return Math.round(diff / 86400000)
+    }
+    function addMonths(date, count) {
+      const d = new Date(date.getFullYear(), date.getMonth(), 1)
+      d.setMonth(d.getMonth() + count)
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+      d.setDate(Math.min(date.getDate(), last))
+      return d
+    }
+    function nextDueDate(item) {
+      const base = parseDate(item.dueDate)
+      if (item.cycle === 'monthly') return fmtDate(addMonths(base, 1))
+      if (item.cycle === 'quarterly') return fmtDate(addMonths(base, 3))
+      if (item.cycle === 'halfyear') return fmtDate(addMonths(base, 6))
+      if (item.cycle === 'yearly') return fmtDate(addMonths(base, 12))
+      if (item.cycle === 'days') {
+        base.setDate(base.getDate() + Math.max(1, Number(item.cycleDays) || 30))
+        return fmtDate(base)
+      }
+      return item.dueDate
+    }
+    function monthlyCostCny(item) {
+      if (!item.price || item.price <= 0 || item.paused || item.cycle === 'once') return 0
+      const base = item.currency === 'USD' ? item.price * USD_TO_CNY : item.price
+      if (item.cycle === 'monthly') return base
+      if (item.cycle === 'quarterly') return base / 3
+      if (item.cycle === 'halfyear') return base / 6
+      if (item.cycle === 'yearly') return base / 12
+      if (item.cycle === 'days') return base * (30 / Math.max(1, Number(item.cycleDays) || 30))
+      return 0
+    }
+    function priceText(item) {
+      if (!item.price || item.price <= 0) return ''
+      const sym = item.currency === 'USD' ? '$' : '¥'
+      const unit = item.cycle === 'monthly' ? '/月'
+        : item.cycle === 'quarterly' ? '/季'
+        : item.cycle === 'halfyear' ? '/半年'
+        : item.cycle === 'yearly' ? '/年'
+        : item.cycle === 'days' ? `/${item.cycleDays}天` : ''
+      return `${sym}${item.price}${unit}`
+    }
+    function windowMax(item) {
+      return item.remindDays?.length ? Math.max(...item.remindDays) : 0
+    }
+    function urgency(item) {
+      if (item.paused) return 'paused'
+      const d = daysUntil(item.dueDate)
+      if (d <= 0) return 'overdue'
+      if (d <= windowMax(item)) return 'soon'
+      return 'ok'
+    }
+    function daysBadgeText(item) {
+      if (item.paused) return '已暂停'
+      const d = daysUntil(item.dueDate)
+      if (d < 0) return `已过期 ${Math.abs(d)} 天`
+      if (d === 0) return '今天到期'
+      return `剩 ${d} 天`
+    }
+
+    /* ======================== 导航与菜单 ======================== */
+    function renderNav() {
+      const track = document.getElementById('navTrack')
+      track.innerHTML = TABS.map(t => `
+        <button class="nav-tab ${t.id === 'subscriptions' ? 'is-active' : ''}" title="${t.title}" aria-label="${t.title}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${t.icon}</svg>
+        </button>
+      `).join('')
+      const menu = document.getElementById('tabMenu')
+      menu.innerHTML = TABS.map((t, i) => `
+        <button class="tab-menu-item ${t.id === 'subscriptions' ? 'is-active' : ''}" role="menuitem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${t.icon}</svg>
+          <span>${t.title}</span>
+          <span class="shortcut">${t.id === 'subscriptions' ? '✓ ' : ''}Alt+${i + 1}</span>
+        </button>
+      `).join('')
+    }
+
+    /* ======================== 提示与撤销 ======================== */
+    function showToast(msg, undoFn = null) {
+      const el = document.getElementById('toast')
+      document.getElementById('toastText').textContent = msg
+      const btn = document.getElementById('toastUndo')
+      toastUndoFn = undoFn
+      btn.hidden = !undoFn
+      el.hidden = false
+      clearTimeout(toastTimer)
+      toastTimer = setTimeout(() => { el.hidden = true; toastUndoFn = null }, undoFn ? 5000 : 3200)
+    }
+    document.getElementById('toastUndo').addEventListener('click', () => {
+      if (toastUndoFn) { toastUndoFn(); toastUndoFn = null }
+      document.getElementById('toast').hidden = true
+      render()
+    })
+
+    /* ======================== 渲染摘要与列表 ======================== */
+    function renderSummary() {
+      const wrap = document.getElementById('summaryWrap')
+      const active = items.filter(i => !i.paused)
+      if (!active.length) {
+        wrap.innerHTML = `
+          <div class="summary-card">
+            <div class="summary-left">
+              <div class="summary-kicker">下一次续费</div>
+              <div class="summary-main">暂无启用中的订阅</div>
+              <div class="summary-sub">点击「新建」添加第一条服务提醒</div>
+            </div>
+          </div>`
+        return
+      }
+      const next = [...active].sort((a, b) => daysUntil(a.dueDate) - daysUntil(b.dueDate))[0]
+      const d = daysUntil(next.dueDate)
+      const statusText = d < 0 ? `已过期 ${Math.abs(d)} 天` : d === 0 ? '今天到期' : `还剩 ${d} 天`
+      const totalCny = active.reduce((s, i) => s + monthlyCostCny(i), 0)
+      wrap.innerHTML = `
+        <button class="summary-card" id="jumpNextBtn" title="定位到最近需要处理的订阅">
+          <div class="summary-left">
+            <div class="summary-kicker">下一次续费 · ${next.autoRenew ? '自动扣款' : '手动续费'}</div>
+            <div class="summary-main">${esc(next.name)} · ${statusText}</div>
+            <div class="summary-sub">到期日 ${next.dueDate}${priceText(next) ? ' · ' + priceText(next) : ''}</div>
+          </div>
+          <div class="summary-right">
+            <div class="summary-money">¥${Math.round(totalCny)}</div>
+            <div class="summary-money-label">预估月均</div>
+          </div>
+        </button>`
+      document.getElementById('jumpNextBtn')?.addEventListener('click', () => {
+        const card = document.querySelector(`[data-id="${next.id}"]`)
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    }
+
+    function renderFilters() {
+      const counts = {
+        all: items.filter(i => !i.paused).length,
+        urgent: items.filter(i => urgency(i) === 'overdue' || urgency(i) === 'soon').length,
+        manual: items.filter(i => !i.paused && !i.autoRenew).length,
+        auto: items.filter(i => !i.paused && i.autoRenew).length,
+      }
+      const defs = [
+        ['all', `全部 ${counts.all}`],
+        ['urgent', `即将到期 ${counts.urgent}`],
+        ['manual', `手动 ${counts.manual}`],
+        ['auto', `自动 ${counts.auto}`],
+      ]
+      const box = document.getElementById('filterChips')
+      box.innerHTML = defs.map(([k, label]) => `
+        <button class="chip ${filterMode === k ? 'is-active' : ''}" data-filter="${k}">${label}</button>
+      `).join('')
+      box.querySelectorAll('.chip').forEach(btn => {
+        btn.addEventListener('click', () => { filterMode = btn.dataset.filter; render() })
+      })
+    }
+
+    function matches(item) {
+      if (filterMode === 'urgent' && !['overdue', 'soon'].includes(urgency(item))) return false
+      if (filterMode === 'manual' && (item.paused || item.autoRenew)) return false
+      if (filterMode === 'auto' && (item.paused || !item.autoRenew)) return false
+      const q = searchQuery.trim().toLowerCase()
+      if (!q) return true
+      return [item.name, item.note, item.url].some(s => (s || '').toLowerCase().includes(q))
+    }
+
+    function sortItems(arr) {
+      return [...arr].sort((a, b) => {
+        if (sortMode === 'price') return monthlyCostCny(b) - monthlyCostCny(a)
+        if (sortMode === 'name') return a.name.localeCompare(b.name, 'zh-CN')
+        return daysUntil(a.dueDate) - daysUntil(b.dueDate)
+      })
+    }
+
+    function cardHtml(item) {
+      const urg = urgency(item)
+      const badge = daysBadgeText(item)
+      const remindText = item.remindDays?.length
+        ? '提前 ' + [...item.remindDays].sort((a, b) => b - a).map(d => d === 0 ? '当天' : d).join('/')
+        : '不提醒'
+      const price = priceText(item)
+      return `
+        <article class="sub-card is-${urg}" data-id="${item.id}">
+          <div class="sub-top">
+            <div class="sub-title-wrap">
+              <div class="sub-title">${esc(item.name)}</div>
+              <div class="sub-due">到期：${item.dueDate} · ${CYCLE_LABELS[item.cycle] || item.cycle}</div>
+            </div>
+            <span class="days-pill is-${urg}">${badge}</span>
+          </div>
+          <div class="sub-meta">
+            ${price ? `<span class="meta-tag is-price">${price}</span>` : ''}
+            <span class="meta-tag ${item.autoRenew ? 'is-auto' : 'is-manual'}">${item.autoRenew ? '自动续费' : '手动续费'}</span>
+            ${item.paused ? '' : `<span class="meta-tag">${remindText}</span>`}
+          </div>
+          ${item.note ? `<div class="sub-note">${esc(item.note)}</div>` : ''}
+          <div class="sub-actions">
+            ${!item.paused && item.cycle !== 'once' ? `<button class="act-btn is-renew" data-act="renew" data-id="${item.id}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              已续费
+            </button>` : ''}
+            ${item.url ? `<button class="act-btn" data-act="open" data-id="${item.id}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 14 20 4M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>
+              去续费
+            </button>` : ''}
+            <div class="act-spacer">
+              <button class="icon-btn" data-act="edit" data-id="${item.id}" title="编辑" aria-label="编辑 ${esc(item.name)}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+              <button class="icon-btn" data-act="pause" data-id="${item.id}" title="${item.paused ? '恢复' : '暂停/退订'}" aria-label="${item.paused ? '恢复' : '暂停'} ${esc(item.name)}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${item.paused ? '<path d="m7 4 12 8-12 8z"/>' : '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>'}</svg>
+              </button>
+              <button class="icon-btn" data-act="delete" data-id="${item.id}" title="删除" aria-label="删除 ${esc(item.name)}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+              </button>
+            </div>
+          </div>
+        </article>`
+    }
+
+    function renderList() {
+      const body = document.getElementById('listBody')
+      if (!items.length) {
+        body.innerHTML = `
+          <div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20M6 15h4"/></svg>
+            <div>暂无订阅服务，点击右上角「新建」添加</div>
+          </div>`
+        return
+      }
+      const list = sortItems(items.filter(matches))
+      if (!list.length) {
+        body.innerHTML = `
+          <div class="empty-state">
+            <div>没有匹配的订阅</div>
+            <button class="link-btn" id="clearFilterBtn">清除筛选与搜索</button>
+          </div>`
+        document.getElementById('clearFilterBtn')?.addEventListener('click', () => {
+          searchQuery = ''
+          filterMode = 'all'
+          document.getElementById('searchInput').value = ''
+          render()
+        })
+        return
+      }
+      const groups = [
+        { key: 'overdue', title: '已过期 / 今日到期', cls: 'is-danger', items: list.filter(i => urgency(i) === 'overdue'), open: true },
+        { key: 'soon', title: '即将到期', cls: 'is-warn', items: list.filter(i => urgency(i) === 'soon'), open: true },
+        { key: 'ok', title: '生效中', cls: '', items: list.filter(i => urgency(i) === 'ok'), open: true },
+        { key: 'paused', title: '已暂停 / 已退订', cls: '', items: list.filter(i => urgency(i) === 'paused'), open: pausedOpen },
+      ].filter(g => g.items.length)
+
+      body.innerHTML = groups.map(g => `
+        <section class="group">
+          <button class="group-head ${g.cls}" data-group="${g.key}" aria-expanded="${g.open}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+            <span>${g.title}</span>
+            <span class="group-count">${g.items.length}</span>
+          </button>
+          <div class="card-list" ${g.open ? '' : 'hidden'}>${g.items.map(cardHtml).join('')}</div>
+        </section>
+      `).join('')
+
+      body.querySelectorAll('[data-group="paused"]').forEach(btn => {
+        btn.addEventListener('click', () => { pausedOpen = !pausedOpen; renderList() })
+      })
+      body.querySelectorAll('[data-act]').forEach(btn => {
+        btn.addEventListener('click', () => handleAction(btn.dataset.act, btn.dataset.id))
+      })
+    }
+
+    function handleAction(act, id) {
+      const idx = items.findIndex(i => i.id === id)
+      if (idx < 0) return
+      const item = items[idx]
+      if (act === 'renew') {
+        const oldDue = item.dueDate
+        const next = nextDueDate(item)
+        item.dueDate = next
+        render()
+        showToast(`已顺延「${item.name}」至 ${next}`, () => { item.dueDate = oldDue })
+      } else if (act === 'open') {
+        showToast(`原型提示：将打开 ${item.url}`)
+      } else if (act === 'edit') {
+        openEditor(item)
+      } else if (act === 'pause') {
+        const prev = item.paused
+        item.paused = !prev
+        render()
+        showToast(item.paused ? `已暂停「${item.name}」提醒` : `已恢复「${item.name}」提醒`, () => { item.paused = prev })
+      } else if (act === 'delete') {
+        const removed = items.splice(idx, 1)[0]
+        render()
+        showToast(`已删除「${removed.name}」`, () => { items.splice(idx, 0, removed) })
+      }
+    }
+
+    function render() {
+      renderSummary()
+      renderFilters()
+      renderList()
+      const activeCount = items.filter(i => !i.paused).length
+      document.getElementById('footerCount').textContent = `${activeCount} 项生效中`
+    }
+
+    /* ======================== 居中编辑器 ======================== */
+    function renderRemindPills() {
+      const box = document.getElementById('fRemindDays')
+      box.innerHTML = REMIND_CHOICES.map(c => `
+        <button type="button" class="check-pill ${editorRemindDays.has(c.day) ? 'is-active' : ''}" data-day="${c.day}">${c.label}</button>
+      `).join('')
+      box.querySelectorAll('.check-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const d = Number(btn.dataset.day)
+          if (editorRemindDays.has(d)) editorRemindDays.delete(d)
+          else editorRemindDays.add(d)
+          renderRemindPills()
+          updateEditorPreview()
+        })
+      })
+    }
+
+    function updateEditorPreview() {
+      const due = document.getElementById('fDue').value
+      const cycle = document.getElementById('fCycle').value
+      const cycleDays = Number(document.getElementById('fCycleDays').value) || 30
+      const time = document.getElementById('fTime').value || '09:30'
+      const box = document.getElementById('editorPreview')
+      if (!due) { box.textContent = '选择到期日后，这里会预览下次提醒和续费顺延日期。'; return }
+      const temp = { dueDate: due, cycle, cycleDays }
+      const next = cycle === 'once' ? '仅一次，不自动顺延' : nextDueDate(temp)
+      const list = [...editorRemindDays].sort((a, b) => b - a).map(d => {
+        const dt = parseDate(due)
+        dt.setDate(dt.getDate() - d)
+        return `${fmtDate(dt)} ${time}`
+      })
+      box.innerHTML = `
+        <div><strong>提醒节点：</strong>${list.length ? list.slice(0, 4).join('、') : '未设置提醒'}</div>
+        <div><strong>点「已续费」后：</strong>${cycle === 'once' ? next : `${due} → ${next}`}</div>`
+    }
+
+    function openEditor(item = null) {
+      editingId = item ? item.id : null
+      document.getElementById('editorTitle').textContent = item ? '编辑订阅' : '新建订阅'
+      document.getElementById('fName').value = item ? item.name : ''
+      document.getElementById('fDue').value = item ? item.dueDate : '2027-01-26'
+      document.getElementById('fCycle').value = item ? item.cycle : 'monthly'
+      document.getElementById('fCycleDays').value = item ? item.cycleDays : 30
+      document.getElementById('fCurrency').value = item ? item.currency : 'CNY'
+      document.getElementById('fPrice').value = item && item.price ? item.price : ''
+      document.getElementById('fTime').value = item ? item.remindTime : '09:30'
+      document.getElementById('fUrl').value = item ? item.url : ''
+      document.getElementById('fNote').value = item ? item.note : ''
+      editorAutoRenew = item ? item.autoRenew : false
+      editorRemindDays = new Set(item ? item.remindDays : [7, 3, 1, 0])
+      document.getElementById('customDaysWrap').hidden = document.getElementById('fCycle').value !== 'days'
+      document.querySelectorAll('#fModeSeg button').forEach(b => {
+        b.classList.toggle('is-active', (b.dataset.mode === 'auto') === editorAutoRenew)
+      })
+      document.getElementById('editorError').hidden = true
+      renderRemindPills()
+      updateEditorPreview()
+      document.getElementById('modalMask').hidden = false
+      document.getElementById('fName').focus()
+    }
+    function closeEditor() {
+      document.getElementById('modalMask').hidden = true
+    }
+
+    document.getElementById('btnNew').addEventListener('click', () => openEditor())
+    document.getElementById('editorClose').addEventListener('click', closeEditor)
+    document.getElementById('editorCancel').addEventListener('click', closeEditor)
+    document.getElementById('fCycle').addEventListener('change', e => {
+      document.getElementById('customDaysWrap').hidden = e.target.value !== 'days'
+      updateEditorPreview()
+    })
+    ;['fDue', 'fCycleDays', 'fTime'].forEach(id => {
+      document.getElementById(id).addEventListener('input', updateEditorPreview)
+    })
+    document.querySelectorAll('#fModeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        editorAutoRenew = btn.dataset.mode === 'auto'
+        document.querySelectorAll('#fModeSeg button').forEach(b => b.classList.toggle('is-active', b === btn))
+      })
+    })
+    document.getElementById('editorForm').addEventListener('submit', e => {
+      e.preventDefault()
+      const name = document.getElementById('fName').value.trim()
+      const dueDate = document.getElementById('fDue').value
+      const err = document.getElementById('editorError')
+      if (!name) { err.textContent = '请输入服务名称，例如「穿墙猫」。'; err.hidden = false; return }
+      if (!dueDate) { err.textContent = '请选择当前到期日。'; err.hidden = false; return }
+      const payload = {
+        id: editingId || 'sub-' + Date.now(),
+        name,
+        dueDate,
+        cycle: document.getElementById('fCycle').value,
+        cycleDays: Math.max(1, Number(document.getElementById('fCycleDays').value) || 30),
+        currency: document.getElementById('fCurrency').value,
+        price: Number(document.getElementById('fPrice').value) || 0,
+        autoRenew: editorAutoRenew,
+        remindDays: [...editorRemindDays].sort((a, b) => b - a),
+        remindTime: document.getElementById('fTime').value || '09:30',
+        url: document.getElementById('fUrl').value.trim(),
+        note: document.getElementById('fNote').value.trim(),
+        paused: editingId ? (items.find(i => i.id === editingId)?.paused || false) : false,
+      }
+      if (editingId) {
+        const i = items.findIndex(x => x.id === editingId)
+        if (i >= 0) items[i] = payload
+        showToast(`已更新「${name}」`)
+      } else {
+        items.push(payload)
+        showToast(`已添加「${name}」`)
+      }
+      closeEditor()
+      render()
+    })
+
+    /* ======================== 仿真系统通知 ======================== */
+    document.getElementById('btnNotify').addEventListener('click', () => {
+      const target = items.find(i => i.id === 'sub-cat') || items.find(i => !i.paused)
+      if (!target) { showToast('当前没有启用中的订阅可模拟通知'); return }
+      activeWinToastId = target.id
+      const d = daysUntil(target.dueDate)
+      const label = d < 0 ? `已过期 ${Math.abs(d)} 天` : d === 0 ? '今天到期' : `还有 ${d} 天到期`
+      document.getElementById('winToastTitle').textContent = `${target.name} ${label}`
+      document.getElementById('winToastBody').textContent =
+        `到期日 ${target.dueDate}${priceText(target) ? ' · ' + priceText(target) : ''} · ${target.autoRenew ? '自动扣款' : '请记得手动续费'}`
+      document.getElementById('winToastOpen').hidden = !target.url
+      document.getElementById('winToast').hidden = false
+    })
+    document.getElementById('winToastClose').addEventListener('click', () => {
+      document.getElementById('winToast').hidden = true
+    })
+    document.getElementById('winToastRenew').addEventListener('click', () => {
+      document.getElementById('winToast').hidden = true
+      if (activeWinToastId) handleAction('renew', activeWinToastId)
+    })
+    document.getElementById('winToastOpen').addEventListener('click', () => {
+      document.getElementById('winToast').hidden = true
+      if (activeWinToastId) handleAction('open', activeWinToastId)
+    })
+    document.getElementById('winToastSnooze').addEventListener('click', () => {
+      document.getElementById('winToast').hidden = true
+      showToast('已推迟 10 分钟后再次提醒')
+    })
+
+    /* ======================== 演示栏控制 ======================== */
+    const widget = document.getElementById('widget')
+    document.getElementById('ctrlTheme').addEventListener('change', e => widget.dataset.theme = e.target.value)
+    document.getElementById('ctrlSize').addEventListener('change', e => widget.dataset.size = e.target.value)
+    document.getElementById('ctrlScene').addEventListener('change', e => {
+      items = e.target.value === 'empty' ? [] : sampleData()
+      filterMode = 'all'
+      render()
+    })
+    document.getElementById('btnReset').addEventListener('click', () => {
+      document.getElementById('ctrlScene').value = 'default'
+      items = sampleData()
+      filterMode = 'all'
+      searchQuery = ''
+      document.getElementById('searchInput').value = ''
+      render()
+      showToast('已重置示例数据')
+    })
+    document.getElementById('searchInput').addEventListener('input', e => {
+      searchQuery = e.target.value
+      renderList()
+    })
+    document.getElementById('sortSelect').addEventListener('change', e => {
+      sortMode = e.target.value
+      renderList()
+    })
+
+    // 标题下拉菜单开关
+    const menuBtn = document.getElementById('tabMenuBtn')
+    const menuEl = document.getElementById('tabMenu')
+    menuBtn.addEventListener('click', e => {
+      e.stopPropagation()
+      const open = !menuEl.hidden
+      menuEl.hidden = open
+      menuBtn.setAttribute('aria-expanded', String(!open))
+    })
+    document.addEventListener('click', () => {
+      if (!menuEl.hidden) { menuEl.hidden = true; menuBtn.setAttribute('aria-expanded', 'false') }
+    })
+
+    function esc(str) {
+      return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    }
+
+    renderNav()
+    render()
+  </script>
+</body>
+</html>

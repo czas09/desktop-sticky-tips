@@ -7,6 +7,7 @@
 - [应用说明与构建步骤](app/README.md)
 - [开发方案](开发方案文档.md)
 - [剪贴板交互原型](demo/clipboard-preview.html) · 模拟复制，切换历史、常用和字符。仅供离线体验。
+- [订阅交互原型](demo/subscription-preview.html) · 设置续费周期和提醒时间，模拟到期通知与续费撤销。
 - [磁盘占用交互原型](设计稿-磁盘占用.md) · 预览步骤、按需扫描和内存对照
 - [待办分组与子待办原型](demo/todo-preview.html) · [深色预览](app/design/guide/todo-groups.png) · [浅色预览](app/design/guide/todo-subtask.png) · [操作说明与方案对比](前端界面与交互设计指引.md#todo-prototype)
 - [用量采集与计价规则](开发方案文档-会话用量与费用估算.md) · [交互设计预览](demo/usage-preview.html)（进入「用量」，点「刷新用量」查看 AI 会话用量，使用模拟数据）
