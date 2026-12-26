@@ -1,8 +1,12 @@
-"""先在 app 下运行 node design/disk/offline.mjs。只测试离线原型，截图写入 dist。"""
+"""只测试离线原型。加 --capture 同步设计指引插图，临时截图写入 dist。"""
 from pathlib import Path
+import sys
 from playwright.sync_api import expect, sync_playwright
 
-dist = Path(__file__).resolve().parents[3] / "dist"
+root = Path(__file__).resolve().parents[3]
+dist = root / "dist"
+dist.mkdir(exist_ok=True)
+preview = root / "demo/disk-preview.html"
 with sync_playwright() as api:
     browser = api.chromium.launch(channel="msedge")
     print("Edge", browser.version)
@@ -15,7 +19,7 @@ with sync_playwright() as api:
       value: {writeText: async text => window.lastCopy = text}
     })""")
     page.clock.install()
-    page.goto((dist / "disk-preview.html").as_uri())
+    page.goto(preview.as_uri())
     disk = page.locator(".disk")
     rows = disk.locator(".disk-row")
     status = disk.locator(".last")
@@ -27,7 +31,8 @@ with sync_playwright() as api:
 
     def capture(name):
         page.mouse.move(1, 1)
-        page.screenshot(path=dist / f"disk-{name}.png")
+        folder = root / "app/design/guide" if "--capture" in sys.argv and name in ("monitor", "settings", "report") else dist
+        page.screenshot(path=folder / f"disk-{name}.png", animations="disabled")
 
     def fits():
         assert page.evaluate("""() => [...document.querySelectorAll(
@@ -35,6 +40,117 @@ with sync_playwright() as api:
         )].every(el => el.scrollWidth <= el.clientWidth+1 &&
           (el.matches('.widget-body') || el.scrollHeight <= el.clientHeight+1))""")
 
+    # 预警与模拟会话。手动扫描用例另从刷新后的初始状态开始。
+    monitor = disk.locator(".monitor-strip")
+    settings = disk.locator(".monitor-dialog")
+    limit = settings.get_by_role("spinbutton")
+    auto = settings.get_by_role("switch", name="超限自动触发 Codex")
+    enabled = settings.get_by_role("switch", name="启用容量监控")
+    report = disk.locator(".disk-report")
+    expect(monitor).to_contain_text("10:00、14:00 · 90%")
+    capture("monitor")
+    click("监控设置")
+    expect(enabled).to_be_checked()
+    expect(auto).to_be_checked()
+    expect(settings.get_by_label("上午")).to_have_value("10:00")
+    expect(settings.get_by_label("下午")).to_have_value("14:00")
+    expect(limit).to_have_value("90")
+    capture("settings")
+    limit.fill("101")
+    expect(settings.get_by_role("alert")).to_contain_text("1 到 100")
+    expect(settings.get_by_text("保存设置")).to_be_disabled()
+    limit.fill("92")
+    settings.get_by_label("上午").fill("13:00")
+    expect(settings.get_by_role("alert")).to_contain_text("上午")
+    page.keyboard.press("Escape")
+    expect(monitor.get_by_role("button", name="监控设置")).to_be_focused()
+    expect(monitor).to_contain_text("90%")
+    click("模拟超限")
+    expect(monitor).to_contain_text("正在创建 Codex 会话")
+    click("重置演示")
+    page.clock.run_for(4000)
+    expect(monitor).to_contain_text("模拟超限")
+    click("模拟超限")
+    page.clock.run_for(1450)
+    expect(monitor).to_contain_text("会话已创建")
+    page.keyboard.press("Alt+1")
+    expect(disk).to_be_hidden()
+    page.clock.run_for(2400)
+    click("磁盘分析报告已生成 · 返回查看")
+    expect(monitor).to_contain_text("Codex 分析完成")
+    expect(disk.locator(".ring")).to_contain_text("92%")
+    expect(rows.nth(1)).to_contain_text("235.4 GB")
+    page.clock.run_for(3200)
+    click("查看报告")
+    expect(report).to_contain_text("+111.8")
+    expect(report.locator("details")).to_have_count(3)
+    expect(report.locator("code").first).to_have_text(r"D:\workspace\渲染缓存.tmp")
+    click("切换主题")
+    capture("report")
+    report.locator("summary").last.click()
+    expect(report.get_by_text("增量镜像", exact=False)).to_be_visible()
+    click("查看会话")
+    expect(page.get_by_role("dialog")).to_contain_text("只分析，不修改文件")
+    page.keyboard.press("Escape")
+    expect(disk.get_by_role("button", name="查看会话")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(monitor.get_by_role("button", name="查看报告")).to_be_focused()
+    click("重置演示")
+    expect(disk.locator(".ring")).to_contain_text("80%")
+    click("监控设置")
+    settings.get_by_label("上午").fill("09:20")
+    settings.get_by_label("下午").fill("16:30")
+    limit.fill("95")
+    click("保存设置")
+    expect(monitor).to_contain_text("09:20、16:30 · 95%")
+    click("模拟 92%")
+    expect(monitor).to_contain_text("未达到 95% 阈值")
+    click("监控设置")
+    limit.fill("90")
+    auto.uncheck()
+    click("保存设置")
+    click("模拟超限")
+    page.clock.run_for(4100)
+    expect(monitor).to_contain_text("已报警 · 未启用自动分析")
+    expect(monitor).to_contain_text("16:30")
+    expect(monitor.get_by_text("查看报告")).to_have_count(0)
+    click("监控设置")
+    enabled.uncheck()
+    click("保存设置")
+    expect(monitor).to_contain_text("监控已关闭")
+    expect(monitor.get_by_text("模拟超限")).to_have_count(0)
+
+    # 同一盘的子目录共享监控规则。另一盘在恰好达到阈值时独立触发。
+    scope.click()
+    picker.nth(2).click()
+    expect(monitor).to_contain_text("D 盘监控已关闭")
+    scope.click()
+    picker.nth(1).click()
+    expect(monitor).to_contain_text("10:00、14:00 · 90%")
+    click("模拟超限")
+    click("收起到小窗")
+    page.clock.run_for(4100)
+    expect(page.locator(".compact-restore")).to_contain_text("磁盘分析报告已生成")
+    click("展开桌面小贴士")
+    expect(monitor).to_contain_text("C 盘已用 90%")
+    for w, h in [(360, 380), (380, 800), (950, 720)]:
+        page.set_viewport_size({"width": w, "height": h})
+        if w == 950:
+            click("切换预览宽度")
+        for _ in range(2):
+            fits()
+            click("监控设置")
+            expect(settings.get_by_text("保存设置")).to_be_in_viewport()
+            assert settings.evaluate("el=>el.scrollWidth <= el.clientWidth+1")
+            click("取消")
+            click("查看报告")
+            expect(report).to_contain_text("+81.6")
+            expect(report).to_contain_text("已用 90%")
+            assert report.evaluate("el=>el.scrollWidth <= el.clientWidth+1")
+            click("返回磁盘占用")
+            click("切换主题")
+    page.set_viewport_size({"width": 380, "height": 800})
+    page.reload()
     expect(rows).to_have_count(7)
     expect(status).to_contain_text("昨天")
     expect(disk.locator(".donut-slice")).to_have_count(8)

@@ -93,8 +93,11 @@ const system = folder('C:', 2.4, { files: 927450 },
   folder('Program Files (x86)', 12.1, { files: 51800, updated: '5 天前' }),
   file('pagefile.sys', 8.5, '今天 00:30'))
 
-const d = { label: '数据盘 (D:)', total: 931.5, used: 745.2, root: data }
-const c = { label: '系统盘 (C:)', total: 476.9, used: 347.6, root: system }
+export const drives = {
+  D: { id: 'D', label: '数据盘 (D:)', total: 931.5, used: 745.2, root: data },
+  C: { id: 'C', label: '系统盘 (C:)', total: 476.9, used: 347.6, root: system }
+} as const
+const { D: d, C: c } = drives
 export const scopes = [
   { drive: d, root: data, path: 'D:\\', count: 368124, skipped: 3 },
   { drive: c, root: system, path: 'C:\\', count: 927450, skipped: 17 },
