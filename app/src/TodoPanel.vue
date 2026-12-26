@@ -671,7 +671,7 @@ defineExpose({ focusSearch })
           <label v-if="editor.repeat.freq !== 'none'" class="field">
             <span class="field-label">法定节假日与调休 <small class="field-hint">已内置 {{ HOLIDAY_YEARS_COVERED }}</small></span>
             <select v-model="editor.repeat.holiday as HolidayRule" aria-label="节假日与调休策略">
-              <option value="ignore">忽略节假日（按日历原样执行）</option>
+              <option value="ignore">所有日期（含周末和法定节假日）</option>
               <option value="cn_workday">仅中国工作日（跳过法定假 + 含调休补班）</option>
               <option value="cn_restday">仅休息日与法定节假日（排除调休补班）</option>
               <option value="shift_next">遇节假日/休息日顺延至下一工作日</option>
