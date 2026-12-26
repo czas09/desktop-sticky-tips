@@ -35,6 +35,11 @@ pub struct Reminder {
     pub last_fired_at: i64,
     #[serde(default)]
     pub updated_at: i64,
+    /// 若来自已合并的待办条目，使用统一周期规则（含节假日、调休、农历）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_rule: Option<crate::schedule::TodoRepeatRule>,
+    #[serde(default)]
+    pub is_todo: bool,
 }
 
 /// 调度器持有的全部状态：提醒列表与稍后提醒队列。
@@ -108,6 +113,12 @@ fn monthly_hit(reminder: &Reminder, date: NaiveDate) -> bool {
 }
 
 fn scheduled_on(reminder: &Reminder, date: NaiveDate) -> bool {
+    if let Some(rule) = &reminder.todo_rule {
+        if rule.freq == "none" {
+            return NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d") == Ok(date);
+        }
+        return crate::schedule::rule_hits_on(rule, date);
+    }
     match reminder.repeat.as_str() {
         "once" => NaiveDate::parse_from_str(&reminder.date, "%Y-%m-%d") == Ok(date),
         "monthly" => monthly_hit(reminder, date),
@@ -425,6 +436,8 @@ pub fn test_reminder(app: AppHandle) -> Result<(), String> {
         enabled: true,
         last_fired_at: 0,
         updated_at: 0,
+        todo_rule: None,
+        is_todo: false,
     };
     notify(&app, &reminder);
     Ok(())
@@ -453,6 +466,8 @@ mod tests {
             enabled: true,
             last_fired_at: 0,
             updated_at: 0,
+            todo_rule: None,
+            is_todo: false,
         }
     }
 

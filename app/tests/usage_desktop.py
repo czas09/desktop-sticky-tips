@@ -16,8 +16,14 @@ api.invoke = async (cmd,args) => {
       args.progress.onmessage({done:1,total:2})
       if (window.rejectRefresh) throw 'failure'
       if (window.hold) await new Promise(resolve => window.finish=resolve)
+      window.refreshedOnce = true
       return
     case "usage_snapshot":
+      if (!window.hasCache && !window.refreshedOnce) {
+        return {revision:0, summary:{counts:[0,0,0,0],tokens:0,hit:null,cost:0,count:0,missing:0},
+          sessions:[], count:0, next:null, sources:{}, models:{}, price_version:"test",
+          status:{failed:[0,0,0,0,0], found:[false,false,false,false,false], as_of:0, invalid:0, pending:0, unsupported:0}}
+      }
       return {revision:4, summary:sum, sessions:[row], count:1, next:null, sources:{Codex:sum},
         models:{"gpt-6.3-astra":sum},price_version:"test",
         status:{failed:[0,0,0,0,0], found:[true,false,false,false,false], as_of:Date.now()}}
@@ -54,7 +60,8 @@ with sync_playwright() as api:
     page.clock.fast_forward(121000)
     tab(page, '待办')
     tab(page, '用量')
-    assert page.evaluate('timeline.length') == 0
+    assert not refreshes()
+    assert page.evaluate("timeline.filter(t=>t[0]==='usage_snapshot').length") == 1
     page.evaluate('window.hold=true')
     button(page,'刷新用量').evaluate('el=>{el.click();el.click()}')
     expect(page.locator('.start')).to_contain_text('正在索引 1 / 2')
@@ -113,5 +120,18 @@ with sync_playwright() as api:
     expect(page.locator('.session')).to_contain_text('12345678')
     assert refreshes() == 4
     assert not errors, errors
-    print('PASS manual usage, stale revision, visibility, failure, rebuild, clear')
+
+    # 模拟程序重启且本机索引已有历史结果：进入用量页自动恢复，不触发刷新扫描。
+    page2 = browser.new_page(viewport=dict(width=360, height=380))
+    page2.set_default_timeout(5000)
+    page2.add_init_script("window.hasCache = true;\n" + MOCK)
+    page2.on('pageerror', lambda error: errors.append(str(error)))
+    page2.goto(URL)
+    page2.wait_for_selector('#tab-usage')
+    tab(page2, '用量')
+    expect(page2.locator('.bill').first).to_contain_text('$0.392')
+    expect(page2.locator('.session')).to_contain_text('12345678')
+    assert page2.evaluate("timeline.filter(t=>t[0]==='usage_refresh').length") == 0
+    assert not errors, errors
+    print('PASS manual usage, cache restore, stale revision, visibility, failure, rebuild, clear')
     browser.close()

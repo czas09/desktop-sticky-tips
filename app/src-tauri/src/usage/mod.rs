@@ -19,6 +19,7 @@ use tauri::{ipc::Channel as ProgressChannel, AppHandle, Manager, State};
 struct Published {
     report: Arc<Report>,
     revision: u64,
+    loaded: bool,
 }
 #[derive(Default)]
 pub struct Usage {
@@ -26,7 +27,39 @@ pub struct Usage {
     // 只在用户发起刷新或清除时持有，查看已发布的报表无需等待扫描。
     writer: Mutex<()>,
 }
+fn load_cached_report(db_path: &std::path::Path) -> Result<Option<Report>> {
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    let index = index::Index::open(db_path)?;
+    if !index.has_data() {
+        return Ok(None);
+    }
+    Ok(Some(index.report()))
+}
 impl Usage {
+    fn ensure_cached(&self, db_path: &std::path::Path) {
+        if self.published.lock().unwrap().loaded {
+            return;
+        }
+        // 避免与刷新或清除并发访问索引；若写入正忙，直接跳过缓存加载。
+        let Ok(_writer) = self.writer.try_lock() else {
+            return;
+        };
+        if self.published.lock().unwrap().loaded {
+            return;
+        }
+        let cached = load_cached_report(db_path);
+        let mut p = self.published.lock().unwrap();
+        if p.loaded {
+            return;
+        }
+        p.loaded = true;
+        if let Ok(Some(report)) = cached {
+            p.report = Arc::new(report);
+            p.revision += 1;
+        }
+    }
     fn current(&self, q: &Query) -> std::result::Result<(Arc<Report>, u64), String> {
         let p = self.published.lock().unwrap();
         if q.revision.is_some_and(|v| v != p.revision) {
@@ -37,13 +70,21 @@ impl Usage {
 }
 #[tauri::command]
 pub async fn usage_snapshot(
-    state: State<'_, Usage>,
+    app: AppHandle,
     query: Query,
 ) -> std::result::Result<report::Snapshot, String> {
-    let (report, revision) = state.current(&query)?;
-    tauri::async_runtime::spawn_blocking(move || report.snapshot(query, revision))
-        .await
-        .map_err(|_| "无法汇总用量".into())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Usage>();
+        if query.revision.is_none() {
+            if let Ok(db_path) = path(&app) {
+                state.ensure_cached(&db_path);
+            }
+        }
+        let (report, revision) = state.current(&query)?;
+        Ok(report.snapshot(query, revision))
+    })
+    .await
+    .map_err(|_| "无法汇总用量".to_owned())?
 }
 #[tauri::command]
 pub async fn usage_session(
@@ -102,6 +143,7 @@ pub async fn usage_refresh(
         let mut p = state.published.lock().unwrap();
         p.report = Arc::new(report);
         p.revision += 1;
+        p.loaded = true;
         Ok(())
     })
     .await
@@ -127,6 +169,7 @@ pub async fn usage_clear_cache(app: AppHandle) -> std::result::Result<(), String
         let mut p = state.published.lock().unwrap();
         p.report = Arc::default();
         p.revision += 1;
+        p.loaded = true;
         Ok(())
     })
     .await

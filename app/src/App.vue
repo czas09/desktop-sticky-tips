@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { BookOpenText, Braces, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
+import { BookOpenText, Braces, Layers, ListChecks, TextQuote, Globe, Terminal, Rocket, Bell, GitBranch, Folder, AlertCircle, Check, ChevronDown, Eye, GripVertical, Minus, Pin, Search, Settings, StickyNote, X } from 'lucide-vue-next'
 import { invoke } from '@tauri-apps/api/core'
 import { confirm, message } from '@tauri-apps/plugin-dialog'
 import CharacterMark from './CharacterMark.vue'
@@ -15,7 +15,7 @@ import GitPanel from './GitPanel.vue'
 import ReminderPanel from './ReminderPanel.vue'
 import ReadingPanel from './ReadingPanel.vue'
 import { readingStore, browserPage, clipboardRead, clipboardWrite, changeDirectory, desktopMode, choosePath, revealPath, chooseDirectory, configure, currentHotkey, dragWindow, exitApp, hide, load, onQuit, openBookmark, pageMetadata, save, setCompactWindow, showWindow, accept, onChanges, readLatest, testReminderNotification } from './native'
-import { copyPanelNames, libraryGroups, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
+import { copyPanelNames, libraryGroups, migrateLegacyReminders, type LibraryGroups, initialData, orderAfter, variables, webUrl, type AppData, type AppSettings, type BookmarkItem, type CopyPanelKind, type Panel, type SnippetItem } from './model'
 
 type Item = SnippetItem | BookmarkItem
 type Editor = { kind: CopyPanelKind, id?: string, title: string, content: string, url: string, category: string, notes: string, iconColor: string, pinned: boolean, faviconUrl?: string, lookup: boolean, editedUrl?: boolean, editedTitle?: boolean }
@@ -24,12 +24,18 @@ import { allPanels, tabSettings, tabShortcut } from './model'
 const props = defineProps<{ initialPanel?: Panel }>()
 const data = ref<AppData>(initialData())
 const active = ref<Panel>('todo')
-const icons = { todo:ListChecks, prompt:TextQuote, bookmark:Globe, command:Terminal,
+const icons = { todo:ListChecks, snippets:Layers, prompt:TextQuote, bookmark:Globe, command:Terminal,
   symbols:CharacterMark, launch:Rocket, reminder:Bell, git:GitBranch, path:Folder, usage:UsageMark, reading:BookOpenText }
 const tabMenuOpen = ref(false)
 const tabMenu = ref<HTMLElement>()
 const tabTrigger = ref<HTMLButtonElement>()
-const libraries = ['prompt','bookmark','command','path'] as const
+const libraries = ['prompt','command','path','bookmark'] as const
+const snippetKind = ref<CopyPanelKind>('prompt')
+const visitedSnippets = ref(new Set<CopyPanelKind>(['prompt']))
+watch([snippetKind, () => data.value.settings.dataDir], ([kind, dir], [, previous]) => {
+  if (dir !== previous) visitedSnippets.value.clear()
+  visitedSnippets.value.add(kind)
+})
 const copyPanels = new Map<CopyPanelKind, InstanceType<typeof CopyPanel>>()
 const variable = ref('')
 const bodyInput = ref<HTMLTextAreaElement>()
@@ -170,6 +176,7 @@ async function initialize() {
     const snapshot = await load()
     data.value = snapshot.data ?? initialData(snapshot.dataDir)
     data.value.settings.dataDir = snapshot.dataDir
+    migrateLegacyReminders(data.value)
     openInitialPanel(snapshot.resumeReading)
     await applyStoredSettings(data.value.settings)
     ready.value = true
@@ -223,6 +230,7 @@ async function refreshExternal() {
     const latest = accept(raw)
     if (latest.data) {
       latest.data.settings.dataDir = latest.dataDir
+      migrateLegacyReminders(latest.data)
       data.value = latest.data
       await nextTick()
     }
@@ -313,7 +321,8 @@ function switchPanel(panel: Panel) {
 }
 function focusSearch() {
   if (active.value === 'reading') return readingPanel.value?.focusSearch()
-  const panel = active.value === 'todo' ? todoPanel.value : copyPanels.get(active.value as CopyPanelKind)
+  const panel = active.value === 'todo' ? todoPanel.value
+    : active.value === 'snippets' ? copyPanels.get(snippetKind.value) : undefined
   panel?.focusSearch()
 }
 function panelShortcut(event: KeyboardEvent) {
@@ -357,8 +366,9 @@ function undoToast() {
   callback?.()
 }
 function clearCompleted() {
-  const completed = data.value.todos.filter(item => item.completed)
-  data.value.todos = data.value.todos.filter(item => !item.completed)
+  const isOneOffDone = (item: AppData['todos'][number]) => item.completed && (!item.repeat || item.repeat.freq === 'none')
+  const completed = data.value.todos.filter(isOneOffDone)
+  data.value.todos = data.value.todos.filter(item => !isOneOffDone(item))
   showToast(`已清空 ${completed.length} 项已完成待办`, () => data.value.todos.push(...completed))
 }
 function removeFrom<T extends Item>(items: T[], item: T) {
@@ -382,7 +392,7 @@ function groupsFor(kind: CopyPanelKind) {
 }
 // 仅展示使用缓存。编辑器仍通过 groupsFor 取得独立副本，提交前不改动列表。
 const libraryViews = libraries.map(kind => ({ kind, groups: computed(() => groupsFor(kind)) }))
-const visitedLibraries = computed(() => libraryViews.filter(({ kind }) => visited.value.has(kind)))
+const visitedLibraries = computed(() => libraryViews.filter(({ kind }) => visitedSnippets.value.has(kind)))
 function saveGroups(kind: CopyPanelKind, next: LibraryGroups) {
   const settings = data.value.settings
   settings.libraries = { ...settings.libraries, [kind]: next }
@@ -537,10 +547,10 @@ function submitEditor() {
   editor.value = null
 }
 watch(() => data.value.settings.dataDir, () => iconAttempts.clear())
-watch([ready, active, saveError, () => data.value.settings.dataDir,
+watch([ready, active, snippetKind, saveError, () => data.value.settings.dataDir,
   () => data.value.bookmarks.map(item => item.id + ':' + item.url).join('\n')],
 async (_, __, onCleanup) => {
-  if (!desktopMode || !ready.value || active.value !== 'bookmark' || saveError.value) return
+  if (!desktopMode || !ready.value || active.value !== 'snippets' || snippetKind.value !== 'bookmark' || saveError.value) return
   // 等当前编辑已进入保存队列且写入成功。换库、切页或再次改址后只处理最新一轮。
   let stale = false
   onCleanup(() => { stale = true })
@@ -694,12 +704,21 @@ async function toggleCompact() {
         <button class="icon-btn" aria-label="关闭透明度面板" @click="opacityPopover = false"><X :size="14"/></button>
       </div>
       <div v-if="ready" class="workspace" :key="data.settings.dataDir">
-        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @clear="clearCompleted" />
-        <CopyPanel v-for="{ kind, groups } in visitedLibraries" :key="kind" v-show="active===kind" :kind="kind"
-          :ref="el => el ? copyPanels.set(kind,el as InstanceType<typeof CopyPanel>) : copyPanels.delete(kind)"
-          :items="itemsFor(kind)" :copied="copied" :groups="groups.value" @groups="saveGroups(kind,$event)"
-          @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
-          @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
+        <TodoPanel v-if="visited.has('todo')" v-show="active === 'todo'" ref="todoPanel" :items="data.todos" @add="data.todos.push($event)" @undo="showToast" @notify="showToast" @clear="clearCompleted" />
+        <section v-if="visited.has('snippets')" v-show="active === 'snippets'" class="pane snippets-pane" aria-label="片段">
+          <div class="snippet-tabs" role="tablist" aria-label="片段类型">
+            <button v-for="kind in libraries" :key="kind" type="button" role="tab"
+              :aria-selected="snippetKind === kind" :class="{ 'is-active': snippetKind === kind }"
+              @click="snippetKind = kind">
+              {{ copyPanelNames[kind] }}<span>{{ itemsFor(kind).length }}</span>
+            </button>
+          </div>
+          <CopyPanel v-for="{ kind, groups } in visitedLibraries" :key="kind" v-show="snippetKind === kind" :kind="kind"
+            :ref="el => el ? copyPanels.set(kind,el as InstanceType<typeof CopyPanel>) : copyPanels.delete(kind)"
+            :items="itemsFor(kind)" :copied="copied" :groups="groups.value" @groups="saveGroups(kind,$event)"
+            @create="create(kind,$event)" @edit="makeEditor(kind,$event)" @remove="remove($event,kind)"
+            @copy="(item,value) => performCopy(value,item)" @open="openUrl" @locate="locate"/>
+        </section>
         <LaunchPanel v-if="visited.has('launch')" v-show="active === 'launch'" :projects="data.launchProjects" :flush="flush" @notify="showToast" />
         <slot v-if="visited.has('usage')" name="usage" :visible="active === 'usage' && !compact">
           <UsagePanel :visible="active === 'usage' && !compact" />
@@ -720,7 +739,7 @@ async function toggleCompact() {
       <footer v-if="active !== 'reading' || saveError" class="widget-footer">
         <template v-if="saveError"><AlertCircle :size="13"/><span :title="saveError">本地保存失败</span><button class="link-btn" @click="saveError.includes('CONFLICT') ? reloadAfterConflict() : flush()">{{ saveError.includes('CONFLICT') ? '放弃草稿并重载' : '重试' }}</button></template>
         <template v-else-if="readingFailed"><AlertCircle :size="13"/>阅读草稿保存失败<button class="link-btn" @click="flush">重试</button></template>
-        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
+        <template v-else><kbd>{{ data.settings.globalHotkey }}</kbd><span>呼出 / 隐藏</span><span v-if="active !== 'todo'" class="footer-separator"></span><span v-if="active === 'snippets' && snippetKind === 'prompt'">Shift + 点击填变量</span><span v-if="active === 'snippets' && snippetKind === 'bookmark'">点击卡片复制网址</span><span v-if="active === 'snippets' && snippetKind === 'command'">点行复制单行，点全部复制整组</span><span v-if="active === 'snippets' && snippetKind === 'path'">点击复制路径，点文件夹定位</span><span v-if="active === 'launch'">点击卡片启动并打开网页</span><span v-if="active === 'reminder'">到点弹出 Windows 系统通知</span><span v-if="active === 'symbols'">点击字符即可复制</span><span v-if="active === 'usage'">点会话看明细，Esc 返回</span></template>
       </footer>
     </div>
 

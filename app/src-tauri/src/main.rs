@@ -10,6 +10,7 @@ mod metadata;
 mod paths;
 mod reading;
 mod reminder;
+mod schedule;
 mod storage;
 mod tools;
 mod wire;
